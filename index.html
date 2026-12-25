@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Inside a Fortnite Phishing Kit: Real-Time 2FA Relay and Account Takeover</title>
+<meta name="author" content="Merrick Hersom"><meta name="description" content="How a fake free-skins site passes Epic Games passwords and two-factor codes to Epic in real time and takes over the account. Recorded in an isolated lab, with annotated requests, timing and indicators.">
+<link rel="canonical" href="https://mh00789.github.io/fortnite-phishing-kit/"><meta property="og:url" content="https://mh00789.github.io/fortnite-phishing-kit/"><meta property="og:type" content="article"><meta property="og:title" content="Inside a Fortnite Phishing Kit: Real-Time 2FA Relay and Account Takeover"><meta property="og:description" content="How a fake free-skins site passes Epic Games passwords and two-factor codes to Epic in real time and takes over the account. Recorded in an isolated lab, with annotated requests, timing and indicators.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap">
+<style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}
+
+/* Code-editor look: one dark palette on screen, a light one for print. Red = stolen data, green = response, amber = scam server instruction, cyan = captcha. */
+:root{color-scheme:dark;
+ --bg:#0d1117;--surface:#151b23;--sunk:#1c232d;--ink:#e6edf3;--muted:#9aa5b1;--line:#30363d;
+ --stolen:#ff7b72;--server:#e3b341;--epic:#79c0ff;--captcha:#56d4dd;--resp:#7ee787;--relay:#d2a8ff;
+ --band0:#11161d;--band1:#171d26;--hot:#2a1618;
+ --l7:#1c232d;--l6:#1c232d;--l5:#1c232d;--l4:#1c232d;--l3:#1c232d;
+ --f-display:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+ --f-body:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;
+ --f-mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media print{:root{color-scheme:light;
+ --bg:#fff;--surface:#fff;--sunk:#f3f5f8;--ink:#1f2328;--muted:#59636e;--line:#d1d9e0;
+ --stolen:#c4232c;--server:#8a5a00;--epic:#0969da;--captcha:#0b6f80;--resp:#1a7f37;--relay:#8250df;
+ --band0:#f8f9fb;--band1:#f0f3f6;--hot:#fff1f0;--l7:#f3f5f8;--l6:#f3f5f8;--l5:#f3f5f8;--l4:#f3f5f8;--l3:#f3f5f8}}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:400 16px/1.62 var(--f-body);margin:0;-webkit-text-size-adjust:100%}
+.wrap{max-width:1180px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:44px 88px}
+.col{max-width:70ch}
+h1,h2,h3{font-family:var(--f-display);line-height:1.12;margin:0;text-wrap:balance}
+h1{font-size:clamp(2.2rem,5.6vw,3.6rem);font-weight:700;letter-spacing:-.012em}
+h2{font-size:clamp(1.5rem,3vw,1.95rem);font-weight:600;display:flex;gap:.6rem;align-items:baseline}
+h2 .n{font:500 .95rem/1 var(--f-mono);color:var(--muted)}
+h3{font-size:1.28rem;font-weight:600}
+p,ul,ol,dl{margin:0}
+ul,ol{padding-left:1.25rem}
+li+li{margin-top:.35rem}
+.flow-text>*+*{margin-top:.85rem}
+a{color:var(--epic);text-underline-offset:2px}
+a:focus-visible,button:focus-visible{outline:2px solid var(--epic);outline-offset:3px;border-radius:4px}
+code,.mono{font-family:var(--f-mono);font-size:.88em}
+code{background:var(--sunk);padding:.08em .34em;border-radius:4px;white-space:nowrap}
+.eyebrow{font:500 .76rem/1.3 var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.masthead{display:grid;gap:1.15rem;padding-bottom:2rem;border-bottom:1px solid var(--line)}
+.deck{font-size:clamp(1.05rem,2vw,1.2rem);max-width:66ch}
+.verdict{display:grid;grid-template-columns:auto 1fr;gap:.9rem;align-items:start;background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--stolen);border-radius:8px;padding:1rem 1.1rem;max-width:78ch}
+.verdict .tag{font:600 .72rem/1 var(--f-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--stolen);padding-top:.32rem}
+.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.facts>div{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.85rem .95rem;min-width:0}
+.facts dt{font:600 1.7rem/1.1 var(--f-display);font-variant-numeric:tabular-nums}
+.facts dd{margin:.3rem 0 0;color:var(--muted);font-size:.9rem;line-height:1.4}
+.toc{display:flex;flex-wrap:wrap;gap:.4rem .5rem;padding:0;list-style:none;counter-reset:t}
+.toc li{margin:0}
+.toc a{display:inline-block;font:500 .84rem/1 var(--f-body);color:var(--ink);text-decoration:none;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:.45rem .7rem}
+.toc a:hover{border-color:var(--muted)}
+section{padding-top:3.2rem;scroll-margin-top:12px}
+section>h2{margin-bottom:1rem}
+.lead{font-size:1.06rem}
+.legend{display:flex;flex-wrap:wrap;gap:.5rem 1.1rem;font-size:.88rem;color:var(--muted);padding:0;list-style:none}
+.legend li{margin:0;display:flex;gap:.4rem;align-items:center}
+.sw{width:.8rem;height:.8rem;border-radius:3px;display:inline-block}
+.sw.stolen{background:var(--stolen)}.sw.server{background:var(--server)}.sw.epic{background:var(--epic)}.sw.captcha{background:var(--captcha)}
+figure{margin:0}
+.plate{margin-top:1.4rem}
+.plate figcaption,.shot figcaption{font-size:.88rem;color:var(--muted);line-height:1.45;margin-top:.5rem;max-width:90ch}
+.shot figcaption b,.plate figcaption b{font:600 .78rem/1 var(--f-mono);color:var(--ink);margin-right:.35rem}
+.meta{font-family:var(--f-mono);font-size:.78rem;white-space:nowrap}
+.zoom{display:block;width:100%;padding:0;border:1px solid var(--line);border-radius:6px;background:var(--sunk);cursor:zoom-in;overflow:hidden}
+.zoom img{display:block;width:100%;height:auto;max-width:100%}
+.pair{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:14px;margin-top:1.1rem;align-items:start}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:1.1rem;align-items:start}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:1.1rem;align-items:start}
+.solo{margin-top:1.1rem;max-width:860px}
+.solo.narrow{max-width:620px}
+.stage{margin-top:2.4rem;padding-top:1.6rem;border-top:1px solid var(--line)}
+.stage h3{display:flex;flex-wrap:wrap;gap:.25rem .7rem;align-items:baseline}
+.sn{font:500 .78rem/1 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.trio{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 22px;margin-top:1.1rem}
+.trio>div{min-width:0}
+.trio dt{font:600 .74rem/1 var(--f-mono);letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin-bottom:.4rem}
+.trio dd{margin:0;font-size:.95rem}
+.aside{margin-top:1.1rem;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.9rem 1rem;font-size:.95rem;max-width:90ch}
+.aside b{font-family:var(--f-display);font-weight:600}
+.flow{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:8px;margin-top:1rem;counter-reset:f}
+.flow li{margin:0;display:grid;gap:.15rem;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.5rem .7rem;counter-increment:f;position:relative}
+.flow li code{background:none;padding:0;color:var(--server);font-weight:500;font-size:.88rem}
+.flow li span{font-size:.8rem;color:var(--muted);line-height:1.3}
+.flow li:not(:last-child)::after{content:"\2192";position:absolute;right:-8px;top:50%;transform:translate(50%,-50%);color:var(--muted);font-size:.85rem}
+.offpath{font-size:.9rem;color:var(--muted);margin-top:.6rem}
+.tbl{overflow-x:auto;margin-top:1rem;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:.9rem;font-variant-numeric:tabular-nums}
+th,td{text-align:left;vertical-align:top;padding:.55rem .75rem;border-bottom:1px solid var(--line)}
+tr:last-child td{border-bottom:0}
+th{font:600 .74rem/1.2 var(--f-mono);letter-spacing:.05em;text-transform:uppercase;color:var(--muted);background:var(--sunk);white-space:nowrap}
+td.t{font-family:var(--f-mono);font-size:.82rem;white-space:nowrap}
+td.p{font-family:var(--f-mono);font-size:.8rem;word-break:break-all;min-width:12rem}
+td.h{font-family:var(--f-mono);font-size:.76rem;word-break:break-all}
+tr.sub td{background:var(--sunk);font:600 .78rem/1.2 var(--f-mono);letter-spacing:.04em;color:var(--muted)}
+.stack{display:grid;gap:10px;margin-top:1.1rem}
+.layer{display:grid;grid-template-columns:9.5rem minmax(0,1fr);background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.layer>header{padding:.9rem 1rem;display:grid;align-content:start;gap:.25rem}
+.layer>header b{font:600 1.05rem/1.15 var(--f-display)}
+.layer>header span{font:500 .74rem/1 var(--f-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.layer>ul{padding:.85rem 1.1rem .9rem 2.1rem;font-size:.93rem}
+.l7>header{background:var(--l7)}.l6>header{background:var(--l6)}.l5>header{background:var(--l5)}.l4>header{background:var(--l4)}.l3>header{background:var(--l3)}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:1rem}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:1rem 1.1rem;min-width:0}
+.card h3{font-size:1.08rem;margin-bottom:.6rem}
+.card.obs{border-top:3px solid var(--ink)}.card.inf{border-top:3px dashed var(--muted)}
+.tips{display:grid;gap:10px;margin-top:1rem;padding:0;list-style:none;counter-reset:tip}
+.tips li{margin:0;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:.8rem 1rem .8rem 3rem;position:relative;counter-increment:tip;max-width:86ch}
+.tips li::before{content:counter(tip);position:absolute;left:1rem;top:.78rem;font:600 1rem/1 var(--f-display);color:var(--stolen)}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--surface);padding:10px}
+.diagram{display:block;width:100%;height:auto;max-width:100%;color:var(--ink)}
+.diagram.seq{min-width:780px}.diagram.timing{min-width:700px}.diagram.lab{min-width:760px}
+.diagram text{fill:currentColor;font-family:var(--f-body)}
+.diagram .mono{font-family:var(--f-mono)}
+.diagram .muted{fill:var(--muted)}
+.diagram .phase{fill:var(--muted);letter-spacing:.08em;font-family:var(--f-mono)}
+.diagram .box{fill:var(--surface);stroke:var(--line);stroke-width:1.2}
+.diagram .box.hot{fill:var(--hot);stroke:var(--stolen)}
+.diagram .box.block{fill:var(--hot);stroke:var(--stolen);stroke-dasharray:4 3}
+.diagram .band0{fill:var(--band0)}.diagram .band1{fill:var(--band1)}
+.diagram .life{stroke:var(--muted);stroke-width:1;stroke-dasharray:2 4;opacity:.7}
+.diagram .grid{stroke:var(--line);stroke-width:1}
+.diagram .track{stroke:var(--muted);stroke-width:1.4;opacity:.55}
+.diagram .ln{fill:none}
+.diagram .ln.stolen{stroke:var(--stolen)}.diagram .ah.stolen{fill:var(--stolen)}
+.diagram .ln.server{stroke:var(--server)}.diagram .ah.server{fill:var(--server)}
+.diagram .ln.epic{stroke:var(--epic)}.diagram .ah.epic{fill:var(--epic)}
+.diagram .ln.inf{stroke:var(--muted)}.diagram .ah.inf{fill:var(--muted)}
+.diagram .ln.plain{stroke:var(--ink)}.diagram .ah.plain{fill:var(--ink)}
+.diagram .stolent{fill:var(--stolen)}.diagram .servert{fill:var(--server)}.diagram .epict{fill:var(--epic)}
+.diagram .lbl.stolent{fill:var(--stolen)}.diagram .lbl.servert{fill:var(--server)}.diagram .lbl.epict{fill:var(--epic)}
+.diagram .m-req{fill:var(--surface);stroke:var(--ink);stroke-width:1.6}
+.diagram .m-epic{fill:var(--epic)}.diagram .m-srv{fill:var(--server)}
+footer{margin-top:4rem;padding-top:1.2rem;border-top:1px solid var(--line);font-size:.85rem;color:var(--muted);max-width:90ch}
+dialog.lb{border:0;padding:0;background:transparent;max-width:min(96vw,1700px);width:100%}
+dialog.lb::backdrop{background:rgba(8,10,14,.86)}
+.lb-in{display:grid;gap:.6rem}
+.lb-in img{width:100%;height:auto;max-height:84vh;object-fit:contain;border-radius:6px;background:#111}
+.lb-bar{display:flex;gap:1rem;justify-content:space-between;align-items:start;color:#e8eaef;font-size:.9rem}
+.lb-close{font:600 .9rem/1 var(--f-body);background:#e8eaef;color:#111;border:0;border-radius:999px;padding:.55rem .9rem;cursor:pointer;flex:none}
+@media (max-width:900px){.facts{grid-template-columns:repeat(2,minmax(0,1fr))}.trio{grid-template-columns:1fr}.pair{grid-template-columns:1fr}.grid3{grid-template-columns:1fr}}
+@media (max-width:640px){.cols,.grid2{grid-template-columns:1fr}.layer{grid-template-columns:1fr}.verdict{grid-template-columns:1fr}.flow li:not(:last-child)::after{display:none}}
+/* developer-style layer */
+html{background:var(--bg)}
+body{font-size:15.5px;line-height:1.65}
+.wrap{max-width:1380px;padding-block:36px 80px}
+main{min-width:0;container-type:inline-size}
+h1{font-size:clamp(1.8rem,4vw,2.7rem);letter-spacing:-.03em}
+h2{font-size:clamp(1.25rem,2.4vw,1.55rem);letter-spacing:-.02em;padding-bottom:.6rem;border-bottom:1px solid var(--line)}
+h2 .n{color:var(--epic);font-size:1em}
+h3,.card h3{font-size:1.08rem;letter-spacing:-.01em}
+.eyebrow,.sn,.trio dt,.verdict .tag,th,tr.sub td,.layer>header span{text-transform:none;letter-spacing:0;font-size:.82rem}
+.sn{color:var(--epic)}
+.trio dt{color:var(--captcha)}
+code{color:var(--epic);border:1px solid var(--line);white-space:normal;overflow-wrap:anywhere}
+code.nx{color:var(--server);white-space:nowrap}.meta{white-space:normal}
+.flow{gap:10px 24px}.flow li code{border:0}.flow li:not(:last-child)::after{right:-12px}
+td code{font-size:.92em;white-space:nowrap}
+.post{color:var(--stolen)}.get{color:var(--epic)}.ok{color:var(--resp)}
+.verdict{border-left:1px solid var(--line)}.verdict .tag{color:var(--resp);padding-top:.3rem}
+.facts dt{color:var(--resp);font-size:1.35rem;letter-spacing:-.03em}
+.card.obs{border-top:1px solid var(--line)}.card.inf{border:1px dashed var(--muted)}
+.aside b{font-family:var(--f-body)}
+.layer>header b{font-size:.98rem}
+.sw.resp{background:var(--resp)}.sw.relay{background:var(--relay)}
+.toc a{white-space:nowrap}.toc i{font:500 .8rem/1 var(--f-mono);color:var(--epic);margin-right:.55em}
+.side{margin-bottom:28px}.side .toc{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
+.side .toc a{border-radius:6px}
+.zoom{background:var(--sunk)}
+.shot+.solo,.solo+.solo{margin-top:1.4rem}
+.ann{margin-top:1.8rem}
+.ann-img{position:relative;padding-right:calc(84/754*100%)}
+.ann-img svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.ann .zoom{border:0;outline:1px solid var(--line)}
+.k-req{--k:var(--stolen)}.k-res{--k:var(--resp)}.k-srv{--k:var(--server)}.k-cap{--k:var(--captcha)}.k-rel{--k:var(--relay)}
+.ann .halo{fill:none;stroke:#0b0f15;stroke-width:6;opacity:.75}
+.ann .wire{fill:none;stroke:var(--k);stroke-width:2.2;stroke-linejoin:round}
+.ann .tip{fill:var(--k)}
+.ann circle{fill:var(--bg);stroke:var(--k);stroke-width:2.2}
+.ann text{fill:var(--k);font:700 18px var(--f-mono);text-anchor:middle}
+.notes{list-style:none;padding:0;margin:14px 0 0;display:grid;gap:10px}
+.notes li{margin:0;display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;font-size:.88rem;line-height:1.42}
+.notes .no{width:26px;height:26px;border:2px solid var(--k);border-radius:50%;color:var(--k);font:700 .8rem/22px var(--f-mono);text-align:center}
+.notes small{display:block;color:var(--k);font-size:.78rem;line-height:1.3}
+.notes b{font:600 .88rem/1.35 var(--f-mono);overflow-wrap:anywhere}
+.notes p{color:var(--muted)}
+@container (min-width:920px){
+ .ann-row{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);gap:8px}
+ .notes{position:relative;margin:0;display:block}
+ .notes li{position:absolute;left:0;right:0;top:var(--y);transform:translateY(-50%);grid-template-columns:minmax(0,1fr);border-left:2px solid var(--k);padding-left:12px}
+ .notes .no{display:none}
+}
+@media (min-width:1180px){
+ .wrap{display:grid;grid-template-columns:196px minmax(0,1fr);gap:0 44px}
+ .side{position:sticky;top:28px;align-self:start;margin:0}
+ .side .toc{display:grid;gap:2px;overflow:visible}
+ .side .toc a{display:block;background:none;border:0;padding:.42rem .5rem;color:var(--muted);white-space:normal;line-height:1.3}
+ .side .toc a:hover{background:var(--surface);color:var(--ink)}
+}
+.ann-img .k-req{--k:#ff7b72}.ann-img .k-res{--k:#7ee787}.ann-img .k-srv{--k:#e3b341}.ann-img .k-cap{--k:#56d4dd}.ann-img .k-rel{--k:#d2a8ff}
+.ann circle{fill:#0d1117}
+/* boxes styled as terminal fields: "prompt line" (coloured block on the left) and "label in the border" */
+:root{--focus:#b9f542;--field:#0a0d12;--edge:#6b737d}
+.zoom,.tbl,.scroll,.side .toc a,code,.sw{border-radius:3px}
+.verdict,.aside,.card,.card.obs,.card.inf{--c:var(--edge);position:relative;display:block;background:none;border:1px solid var(--c);border-radius:0;padding:1.25rem 1.1rem 1rem}
+.verdict .tag,.aside .tag,.card h3{position:absolute;left:10px;top:0;transform:translateY(-50%);margin:0;padding:0 .5rem;background:var(--bg);color:var(--c);font:600 .86rem/1.3 var(--f-body);letter-spacing:0;white-space:nowrap}
+.verdict{--c:var(--focus);margin-top:.5rem}
+.verdict::before{content:"";position:absolute;inset:-4px;pointer-events:none;--g:linear-gradient(var(--c),var(--c));background:var(--g) 0 0/12px 3px,var(--g) 0 0/3px 12px,var(--g) 100% 0/12px 3px,var(--g) 100% 0/3px 12px,var(--g) 0 100%/12px 3px,var(--g) 0 100%/3px 12px,var(--g) 100% 100%/12px 3px,var(--g) 100% 100%/3px 12px;background-repeat:no-repeat}
+.aside{margin-top:1.8rem}
+.aside.err{--c:var(--stolen)}.aside.good{--c:var(--resp)}
+.aside .st{float:right;margin:.1rem 0 .2rem 1rem;color:var(--c);font:700 .76rem/1.6 var(--f-mono)}
+.cols{margin-top:1.8rem;gap:28px 16px}
+.card.obs{--c:var(--resp)}.card.inf{--c:var(--edge);border:1px dashed var(--c)}.card.inf h3{color:var(--muted)}
+.facts{gap:18px 14px}
+.facts>div{background:none;border:0;padding:0}
+.facts dt,.flow li code{display:flex;align-items:stretch;background:var(--field);border:1px solid var(--c);border-radius:3px;overflow:hidden;font:600 1.12rem/1.2 var(--f-mono);letter-spacing:-.01em;color:var(--ink);white-space:nowrap;padding:.62rem .7rem .62rem 0}
+.facts dt::before,.flow li code::before{content:"\203A";flex:none;width:2.2rem;margin:-.62rem .7rem -.62rem 0;display:grid;place-items:center;background:var(--c);color:var(--bg);font-weight:700}
+.facts dt{--c:var(--focus)}
+.facts dd{margin-top:.45rem;font-size:.86rem}
+.flow{gap:16px 26px}
+.flow li{background:none;border:0;padding:0;gap:.35rem;align-content:start}
+.flow li code{--c:var(--server);border:1px solid var(--c);font-size:.9rem;padding-block:.5rem}
+.flow li code::before{width:1.8rem;margin-block:-.5rem}
+.flow li:not(:last-child)::after{right:-13px;top:1.12rem}
+.tips li{background:var(--field);border:1px solid var(--stolen);border-radius:3px;padding:.75rem 1rem .75rem 3.5rem;overflow:hidden}
+.tips li::before{left:0;top:0;bottom:0;width:2.6rem;display:grid;place-items:center;background:var(--stolen);color:var(--bg);font-weight:700}
+.layer{background:var(--field);border-color:var(--edge);border-radius:3px}
+.layer>header{border-right:1px solid var(--edge)}
+@media (max-width:640px){.layer>header{border-right:0;border-bottom:1px solid var(--edge)}.verdict .tag,.aside .tag,.card h3{font-size:.8rem}}
+@media (max-width:480px){.facts dt{font-size:.9rem}.facts dt::before{width:1.7rem;margin-right:.6rem}}
+@media print{:root{--focus:#4d7c0f;--field:#fff;--edge:#8b949e}}
+
+@media print{body{font-size:13px}.wrap{max-width:none;padding:0}.side{display:none}.wrap{display:block}
+ .scroll,.tbl{overflow:visible}.diagram.seq,.diagram.timing,.diagram.lab{min-width:0}
+ .diagram.seq{max-width:600px;margin:auto}
+ table{font-size:10.5px}th,td{padding:5px 6px}td.t,td.p,td.h{font-size:9.5px}td.p{min-width:0}.facts{grid-template-columns:repeat(4,minmax(0,1fr))}.facts dt{font-size:1.05rem}
+ .solo{max-width:480px}.ann-img{max-width:470px}.notes{grid-template-columns:1fr 1fr;gap:7px 18px}.notes li{font-size:11px}
+ section{padding-top:1.6rem}.stage{margin-top:1.4rem;padding-top:1rem}figure,.card,.layer,.tips li,.aside,.notes li,tr{break-inside:avoid}.stage h3,h2{break-after:avoid}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+
+.sub1{font:500 clamp(1rem,2vw,1.25rem)/1.35 var(--f-mono);color:var(--focus);margin-top:-.5rem}footer p+p{margin-top:.4rem}
+</style></head><body>
+<div class="wrap">
+<nav class="side" aria-label="Contents">
+ <ol class="toc">
+  <li><a href="#summary"><i>1</i>Summary</a></li><li><a href="#tested"><i>2</i>What was tested</a></li><li><a href="#behaviour"><i>3</i>What the page did</a></li><li><a href="#requests"><i>4</i>Recorded requests</a></li><li><a href="#layers"><i>5</i>Layers 3 to 7</a></li><li><a href="#cookies"><i>6</i>Cookies</a></li><li><a href="#takeover"><i>7</i>How the account was taken</a></li><li><a href="#evidence"><i>8</i>Observed and inferred</a></li><li><a href="#spot"><i>9</i>How to spot it</a></li><li><a href="#limits"><i>10</i>Limits</a></li><li><a href="#files"><i>11</i>Evidence files</a></li>
+ </ol>
+</nav>
+<main>
+<header class="masthead">
+ <p class="eyebrow">By Merrick Hersom · isolated lab test · 24 Dec 2026, 22:31 to 23:26 UTC</p>
+ <h1>Inside a Fortnite phishing kit</h1>
+ <p class="sub1">Real-time 2FA relay and account takeover</p>
+ <p class="deck">A fake "free OG skins" site at <b>oglocker[.]shop</b> takes over Epic Games accounts. It passes your password and your two-factor codes to Epic while you wait, then changes the account's email to the attacker's. We recorded the whole attack in an isolated lab against a throwaway account.</p>
+ <div class="verdict"><span class="tag">Finding</span><p><b>This is a live relay.</b> The fake login takes the password and every code, and the scam server uses each one on Epic within seconds. The other explanation we considered, where the victim signs in on the real Epic site and pastes a code into the scam page, is not supported by anything we saw.</p></div>
+ <dl class="facts">
+  <div><dt>5 of 5</dt><dd>Epic code emails created after our request reached the scam server and before it answered</dd></div>
+  <div><dt>1.1 to 1.5 s</dt><dd>from sending a step to Epic emailing the next code</dd></div>
+  <div><dt>6 min 35 s</dt><dd>from the store page to "Email Address Changed"</dd></div>
+  <div><dt>1 server</dt><dd>103.192.229[.]3 ran the puzzle, store, fake login, API and captcha relay</dd></div>
+ </dl>
+</header>
+<section id="summary"><h2><span class="n">1</span>Summary</h2>
+<div class="col flow-text lead">
+<p>The site opens with a drag-the-shape puzzle branded <b>SilkGuard</b>. It filters out security scanners, which is why public scans stop there. Behind it sits a fake Fortnite store offering eleven "OG" outfits for free. Claiming one opens a copy of Epic's sign-in page on the scam domain.</p>
+<p>Everything typed into that page goes to one place: the scam server's <code>/login</code> address. It receives your email when you press Continue, then your password, then each code Epic emails you. Each reply carries a short instruction, such as <code class="nx">next = 2fa</code> or <code class="nx">next = logged</code>, that tells the page which screen to show next.</p>
+<p>Epic's own emails show what the server does with that data. Every code email was created about a second after we sent the previous step, and just before the scam server replied. After the login code, Epic sent an "Email Change Request" code. After that code went in, Epic confirmed the account email had changed to <b>g***9@outlook[.]com</b>, requested from an address near Ashburn that was not ours. The page then showed "Reward Sent Successfully… up to 24 hours".</p>
+<p>The account was then locked to the attacker. Sign-in codes and the security settings page now need the attacker's inbox.</p>
+<p><b>Two-factor codes do not stop this scam.</b> The page hands each code to Epic within seconds. The protection is to type Epic passwords and codes only on epicgames[.]com.</p>
+</div></section>
+<section id="tested"><h2><span class="n">2</span>What was tested</h2>
+<div class="col flow-text">
+<p>The target was <b>oglocker[.]shop</b>, chosen because it had the most public scans of the campaign's domains that still pointed to the campaign server. It was visited only as a normal visitor would, from a disposable Kali Linux virtual machine on a Proxmox server.</p>
+</div>
+<figure class="plate"><div class="scroll"><svg viewBox="0 0 1032 290" role="img" aria-label="Lab path: the Kali clone reached the internet only through a VPN tunnel; the home network and Proxmox were blocked; recordings were taken inside the clone and from the Proxmox host." class="diagram lab">
+<rect x="16" y="36" width="168" height="92" rx="7" class="box"/>
+<text x="100.0" y="64" text-anchor="middle" font-size="13.5" font-weight="600" class="">Kali clone</text>
+<text x="100.0" y="86" text-anchor="middle" font-size="11.5" class="mono muted">disposable VM</text>
+<text x="100.0" y="106" text-anchor="middle" font-size="11.5" class="muted">Chromium 156, fresh profile</text>
+<rect x="224" y="36" width="168" height="92" rx="7" class="box"/>
+<text x="308.0" y="64" text-anchor="middle" font-size="13.5" font-weight="600" class="">Proxmox host</text>
+<text x="308.0" y="86" text-anchor="middle" font-size="11.5" class="mono muted">lab server</text>
+<text x="308.0" y="106" text-anchor="middle" font-size="11.5" class="muted">firewall: VPN only</text>
+<rect x="432" y="36" width="168" height="92" rx="7" class="box"/>
+<text x="516.0" y="64" text-anchor="middle" font-size="13.5" font-weight="600" class="">Home internet</text>
+<text x="516.0" y="86" text-anchor="middle" font-size="11.5" class="mono muted">router, ISP</text>
+<text x="516.0" y="106" text-anchor="middle" font-size="11.5" class="muted">sees only VPN traffic</text>
+<rect x="640" y="36" width="168" height="92" rx="7" class="box"/>
+<text x="724.0" y="64" text-anchor="middle" font-size="13.5" font-weight="600" class="">VPN exit</text>
+<text x="724.0" y="86" text-anchor="middle" font-size="11.5" class="mono muted">Miami</text>
+<text x="724.0" y="106" text-anchor="middle" font-size="11.5" class="muted">public IP ≠ home</text>
+<rect x="848" y="36" width="168" height="92" rx="7" class="box hot"/>
+<text x="932.0" y="64" text-anchor="middle" font-size="13.5" font-weight="600" class="">Scam site</text>
+<text x="932.0" y="86" text-anchor="middle" font-size="11.5" class="mono muted">oglocker[.]shop</text>
+<text x="932.0" y="106" text-anchor="middle" font-size="11.5" class="muted">103.192.229[.]3</text>
+<line x1="187" y1="82.0" x2="212" y2="82.0" class="ln plain" stroke-width="1.6"/><polygon points="221,82.0 212,77.5 212,86.5" class="ah plain"/>
+<text x="204.0" y="24" text-anchor="middle" font-size="10.5" class="muted">isolated bridge</text>
+<line x1="395" y1="82.0" x2="420" y2="82.0" class="ln plain" stroke-width="1.6"/><polygon points="429,82.0 420,77.5 420,86.5" class="ah plain"/>
+<text x="412.0" y="24" text-anchor="middle" font-size="10.5" class="muted">VPN only</text>
+<line x1="603" y1="82.0" x2="628" y2="82.0" class="ln plain" stroke-width="1.6"/><polygon points="637,82.0 628,77.5 628,86.5" class="ah plain"/>
+<text x="620.0" y="24" text-anchor="middle" font-size="10.5" class="muted">encrypted tunnel</text>
+<line x1="811" y1="82.0" x2="836" y2="82.0" class="ln plain" stroke-width="1.6"/><polygon points="845,82.0 836,77.5 836,86.5" class="ah plain"/>
+<text x="828.0" y="24" text-anchor="middle" font-size="10.5" class="muted">HTTP/3, TLS 1.3</text>
+<line x1="308.0" y1="128" x2="308.0" y2="172" class="ln stolen" stroke-width="1.6" stroke-dasharray="4 4"/>
+<rect x="232" y="172" width="300" height="52" rx="7" class="box block"/>
+<text x="382" y="194" text-anchor="middle" font-size="12" font-weight="600" class="stolent">Blocked: home LAN, router, PCs</text>
+<text x="382" y="212" text-anchor="middle" font-size="11.5" class="muted">Proxmox, other lab networks, IPv6</text>
+<text x="320.0" y="156" text-anchor="start" font-size="18" font-weight="700" class="stolent">×</text>
+<line x1="100.0" y1="128" x2="100.0" y2="172" class="life"/>
+<rect x="16" y="172" width="196" height="96" rx="7" class="box"/>
+<text x="28" y="192" text-anchor="start" font-size="12" font-weight="600" class="">Recorded here:</text>
+<text x="28" y="209" text-anchor="start" font-size="11.5" class="muted">DevTools network log</text>
+<text x="28" y="226" text-anchor="start" font-size="11.5" class="muted">packet capture on tun0</text>
+<text x="28" y="243" text-anchor="start" font-size="11.5" class="muted">TLS session keys</text>
+<text x="28" y="260" text-anchor="start" font-size="11.5" class="muted">screenshots via Proxmox</text>
+<text x="724.0" y="150" text-anchor="middle" font-size="11.5" class="muted">VPN down = no internet</text>
+</svg></div>
+<figcaption><b>Diagram A</b> The lab path. The clone could reach the internet only through the VPN tunnel. The home network and the Proxmox host were blocked and tested as blocked before the visit. With the VPN down, the clone had no internet at all.</figcaption></figure>
+<div class="tbl"><table><thead><tr><th>Visit</th><th>Time (UTC)</th><th>Login used</th><th>What happened</th></tr></thead><tbody>
+<tr><td class="t">1</td><td class="t">22:31 to 22:45</td><td>Made-up email, no account</td><td>Puzzle passed. The password step crashed with "Server error" because the VM had no graphics card.</td></tr>
+<tr><td class="t">2</td><td class="t">22:45 to 23:00</td><td>Disposable Epic account</td><td>Login code relayed. A made-up code was rejected. The real code, entered six minutes late, ended in "Captcha verification failed".</td></tr>
+<tr><td class="t">3</td><td class="t">23:02 to 23:12</td><td>Same account</td><td>A fresh code was accepted (<code class="nx">next = logged</code>). The email-change step stalled on an unsolved captcha.</td></tr>
+<tr><td class="t">4</td><td class="t">23:17 to 23:26</td><td>Same account</td><td>Clean run: sign-in, code, email change, "Reward Sent". The account email changed to the attacker's.</td></tr>
+</tbody></table></div>
+<div class="col flow-text" style="margin-top:1.2rem">
+<ul>
+<li><b>The clone:</b> a disposable Kali Linux VM with no personal files or accounts on it. Chromium 156 ran with a fresh profile.</li>
+<li><b>The network:</b> an isolated network on the Proxmox host. The firewall allowed only the VPN connection. The VPN exit was in Miami, with a public IP different from the home connection.</li>
+<li><b>The recorders:</b> Chromium's DevTools network log (every request, reply and cookie header), a packet capture on the VPN tunnel with TLS session keys so encrypted traffic could be decoded, and screenshots taken from the Proxmox host every few seconds.</li>
+<li><b>The test account:</b> created for this test with a disposable email and no personal data, items, payment or friends. It was expected to be lost.</li>
+<li><b>Changes we made:</b> software graphics (SwiftShader) was turned on from visit 2 because the kit crashed without it. The same browser profile was kept from visit 2 on, so the puzzle did not appear again. Email, password and codes were typed by automation, and a person solved every captcha.</li>
+<li><b>What we did not do:</b> no scanning, no guessing hidden pages, no attack tools, and nothing downloaded was run.</li>
+</ul></div></section>
+<section id="behaviour"><h2><span class="n">3</span>What the page did</h2>
+<div class="col flow-text"><p>Each stage below shows the screen, what the page did in the background, and why it matters. Figures with a <b>w</b> are the live recorder that ran beside the browser. On those, numbered arrows point to each request and its response, and the notes say what it does.</p></div>
+<ul class="legend" aria-label="Arrow colours"><li><span class="sw stolen"></span>request with stolen data</li><li><span class="sw resp"></span>response</li><li><span class="sw server"></span>scam server instruction</li><li><span class="sw captcha"></span>captcha request</li><li><span class="sw relay"></span>captcha via scam server</li></ul>
+<div class="col flow-text" style="margin-top:1rem"><p>The scam server drives every screen with one field in its <code>/login</code> replies. In the clean run it went:</p></div>
+<ol class="flow" aria-label="Server instructions in order">
+<li><code>login</code><span>captcha needed</span></li><li><code>2fa</code><span>ask for the email code</span></li><li><code>2fa_captcha</code><span>captcha before the code</span></li><li><code>logged</code><span>Epic accepted the login</span></li><li><code>otp_rqdata</code><span>ask for the email-change code</span></li><li><code>otp_retry</code><span>captcha before the code</span></li><li><code>logged</code><span>change accepted</span></li><li><code>ok</code><span>"Reward Sent" page</span></li></ol>
+<p class="offpath">Off the happy path the server also answered <code class="nx">next = 2fa</code> again after a wrong code, and <code class="nx">next = error</code> with "Captcha verification failed" after a late code.</p>
+<article class="stage" id="stage-1"><h3><span class="sn">Stage 1</span>The SilkGuard gate</h3><div class="solo"><figure class="shot "><button type="button" class="zoom" data-zoom="img/02-puzzle.webp" data-cap="Fig 02. The SilkGuard puzzle on the first visit. oglocker[.]shop · 22:32:12 UTC" aria-label="Enlarge figure 02"><img src="img/02-puzzle.webp" alt="A dark page titled Loading with a SilkGuard puzzle asking the visitor to guide a square shape into its outline" width="1252" height="726"></button><figcaption><b>Fig 02</b> The SilkGuard puzzle on the first visit. <span class="meta">oglocker[.]shop · 22:32:12 UTC</span></figcaption></figure></div><dl class="trio"><div><dt>What you see</dt><dd>A dark page titled "Loading" with a puzzle: drag the shape by its thread into the outline of the same form.</dd></div><div><dt>Behind the page</dt><dd>The answer goes to <code>/.rt/captcha/verify</code> with more than 60 browser checks: WebDriver, headless mode, Puppeteer, Selenium, PhantomJS and DevTools-protocol detection, signs of tampered browser functions, font and screen "lies", an 87-point mouse trail, solve timing and a small proof-of-work answer. Passing sets the <code>sil_ses</code> cookie for 24 hours and clears <code>sil_gate</code>.</dd></div><div><dt>Why it matters</dt><dd>Scanners and bots fail here, so public scan services only ever see this page. A real visitor passes in a few seconds.</dd></div></dl></article><article class="stage" id="stage-2"><h3><span class="sn">Stage 2</span>The fake store</h3><div class="grid2"><figure class="shot "><button type="button" class="zoom" data-zoom="img/03-after-puzzle.webp" data-cap="Fig 03. The first page after the puzzle. oglocker[.]shop · 22:32:34 UTC" aria-label="Enlarge figure 03"><img src="img/03-after-puzzle.webp" alt="Fake Fortnite page reading OG skins are back, free for everyone, with a Claim your skin button" width="1252" height="726"></button><figcaption><b>Fig 03</b> The first page after the puzzle. <span class="meta">oglocker[.]shop · 22:32:34 UTC</span></figcaption></figure><figure class="shot "><button type="button" class="zoom" data-zoom="img/03b-store.webp" data-cap="Fig 03b. The locker of &quot;free&quot; outfits. Hovering Claim shows the next address. oglocker[.]shop/#skins · 22:32:44 UTC" aria-label="Enlarge figure 03b"><img src="img/03b-store.webp" alt="Fake Fortnite locker showing the Galaxy outfit and a Claim for free button; the status bar shows a link to oglocker.shop/id/login" width="1252" height="726"></button><figcaption><b>Fig 03b</b> The locker of &quot;free&quot; outfits. Hovering Claim shows the next address. <span class="meta">oglocker[.]shop/#skins · 22:32:44 UTC</span></figcaption></figure></div><dl class="trio"><div><dt>What you see</dt><dd>"OG skins are back. Free for everyone." Then a locker of 11 outfits such as Galaxy, Renegade Raider and Skull Trooper, each with a yellow Claim for free button.</dd></div><div><dt>Behind the page</dt><dd>Artwork and Epic-style fonts come from the scam server's own <code>/assets</code> folder. A session-replay script, <code>sg-replay.js</code>, starts posting recordings to <code>/.rt/r</code>, and analytics events such as clicks, field focus and "rage clicks" go to <code>/.rt/e</code>. A bot trap reported "timing_anomaly" to <code>/___trap</code>.</dd></div><div><dt>Why it matters</dt><dd>The store copies Fortnite's look so the sign-in that follows feels expected. The operator can follow each visitor's journey from the first second.</dd></div></dl></article><article class="stage" id="stage-3"><h3><span class="sn">Stage 3</span>The fake sign-in: your email</h3><div class="solo"><figure class="shot "><button type="button" class="zoom" data-zoom="img/04-sign-in.webp" data-cap="Fig 04. The fake &quot;Sign in to Epic Games&quot; page. oglocker[.]shop/id/login · 23:17:25 UTC" aria-label="Enlarge figure 04"><img src="img/04-sign-in.webp" alt="Copy of the Epic Games sign-in page on oglocker.shop with an email box and console, Google, Steam and other buttons" width="1252" height="726"></button><figcaption><b>Fig 04</b> The fake &quot;Sign in to Epic Games&quot; page. <span class="meta">oglocker[.]shop/id/login · 23:17:25 UTC</span></figcaption></figure></div><figure class="shot ann"><div class="ann-row"><div class="ann-img"><button type="button" class="zoom" data-zoom="img/05-request.webp" data-cap="Fig 05. The recorder beside the browser. Values are never shown, only which fields left. recorder · 23:17:32 to 23:18:15 UTC" aria-label="Enlarge figure 05"><img src="img/05-request.webp" alt="Live recorder showing POST oglocker.shop/id/preinit stealing the email, then POST oglocker.shop/login stealing email, password and browser fingerprint, then the server saying next = login" width="650" height="728"></button><svg viewBox="0 0 734 728" aria-hidden="true"><g class="k-req"><path class="halo" d="M697 111H685.5V111H367"/><path class="wire" d="M697 111H685.5V111H367"/><path class="tip" d="M358 111l12 -6v12z"/><circle cx="714" cy="111" r="17"/><text x="714" y="117.5">1</text></g><g class="k-res"><path class="halo" d="M697 215H668.5V159H543"/><path class="wire" d="M697 215H668.5V159H543"/><path class="tip" d="M534 159l12 -6v12z"/><circle cx="714" cy="215" r="17"/><text x="714" y="221.5">2</text></g><g class="k-req"><path class="halo" d="M697 372H665.7V479H327"/><path class="wire" d="M697 372H665.7V479H327"/><path class="tip" d="M318 479l12 -6v12z"/><circle cx="714" cy="372" r="17"/><text x="714" y="378.5">3</text></g><g class="k-res"><path class="halo" d="M697 476H677.0V527H543"/><path class="wire" d="M697 476H677.0V527H543"/><path class="tip" d="M534 527l12 -6v12z"/><circle cx="714" cy="476" r="17"/><text x="714" y="482.5">4</text></g><g class="k-srv"><path class="halo" d="M697 580H688.3V591H503"/><path class="wire" d="M697 580H688.3V591H503"/><path class="tip" d="M494 591l12 -6v12z"/><circle cx="714" cy="580" r="17"/><text x="714" y="586.5">5</text></g><g class="k-cap"><path class="halo" d="M697 684H677.0V639H607"/><path class="wire" d="M697 684H677.0V639H607"/><path class="tip" d="M598 639l12 -6v12z"/><circle cx="714" cy="684" r="17"/><text x="714" y="690.5">6</text></g></svg></div><ol class="notes"><li class="k-req" style="--y:15.25%"><span class="no">1</span><div><small>Request</small><b>POST /id/preinit</b><p>Pressing Continue sends the email address on its own, before any password is typed.</p></div></li><li class="k-res" style="--y:29.53%"><span class="no">2</span><div><small>Response</small><b>200 in 2198 ms</b><p>Reply to /id/preinit. It returns the flow_id that ties the later steps together.</p></div></li><li class="k-req" style="--y:51.10%"><span class="no">3</span><div><small>Request</small><b>POST /login</b><p>Pressing Sign In sends the email, the password and a browser fingerprint.</p></div></li><li class="k-res" style="--y:65.38%"><span class="no">4</span><div><small>Response</small><b>200 in 1788 ms</b><p>Reply to /login. The scam server has the password now.</p></div></li><li class="k-srv" style="--y:79.67%"><span class="no">5</span><div><small>Instruction</small><b>next = login</b><p>What that reply told the page to do: show a captcha first.</p></div></li><li class="k-cap" style="--y:93.96%"><span class="no">6</span><div><small>Captcha request</small><b>POST getcaptcha</b><p>The browser asks hCaptcha for the puzzle, using what appears to be Epic&#x27;s own site key.</p></div></li></ol></div><figcaption><b>Fig 05</b> The recorder beside the browser. Values are never shown, only which fields left. <span class="meta">recorder · 23:17:32 to 23:18:15 UTC</span></figcaption></figure><dl class="trio"><div><dt>What you see</dt><dd>A copy of "Sign in to Epic Games" with an email box and PlayStation, Xbox and Nintendo buttons. Google, Steam, Apple, Facebook and LEGO buttons sit lower on the page, below the edge of Fig 04. The address is <code>oglocker[.]shop/id/login?return_to=…&amp;state=…</code>.</dd></div><div><dt>Behind the page</dt><dd>There is no normal form. Page script sends JSON. Pressing Continue sends the email alone to <code>/id/preinit</code>, before any password, and the server returns a <code>flow_id</code> that ties every later step together. The console and social buttons lead to "Method Not Eligible… Please sign in using your Epic Games email and password". Hidden honeypot boxes catch bots that fill in every field.</dd></div><div><dt>Why it matters</dt><dd>The email is captured even if the visitor gives up here. Forcing email sign-in gives the attacker a password they can replay on Epic.</dd></div></dl></article><article class="stage" id="stage-4"><h3><span class="sn">Stage 4</span>The password</h3><div class="solo"><figure class="shot "><button type="button" class="zoom" data-zoom="img/06-password.webp" data-cap="Fig 06. The password step. The email is masked. oglocker[.]shop/id/login · 23:17:53 UTC" aria-label="Enlarge figure 06"><img src="img/06-password.webp" alt="Fake Enter your password page; the signed-in email is covered by a solid box" width="1252" height="726"></button><figcaption><b>Fig 06</b> The password step. The email is masked. <span class="meta">oglocker[.]shop/id/login · 23:17:53 UTC</span></figcaption></figure></div><dl class="trio"><div><dt>What you see</dt><dd>"Enter your password. You're signing in with" your email.</dd></div><div><dt>Behind the page</dt><dd>Sign In posts to <code>/login</code>: the <code>flow_id</code>, the email and password, a 52-field device fingerprint (screen, time zone, language, memory, browser properties and a hashed canvas drawing) and advertising fields such as <code>fbclid</code> and <code>utm_source</code>. The reply was <code class="nx">next = login</code> with about 9.5 KB of captcha challenge data.</dd></div><div><dt>Why it matters</dt><dd>This is the password theft. The ad fields, plus a Meta "lead" event the page fires on success, suggest some victims arrive from Facebook or Instagram ads.</dd></div></dl><div class="aside err"><b class="tag">Without a graphics card the kit breaks</b><span class="st" aria-hidden="true">ERR</span>On visit 1 the fingerprint code crashed (<code>getExtension</code> on a missing WebGL context) and the page showed "Server error. Please try again later." The password was never sent. Software graphics fixed this for later visits.</div><div class="solo narrow"><figure class="shot "><button type="button" class="zoom" data-zoom="img/22-no-gpu-error.webp" data-cap="Fig 22. The crash on a machine without a graphics card. Nothing was sent. oglocker[.]shop/id/login · 22:34:17 UTC" aria-label="Enlarge figure 22"><img src="img/22-no-gpu-error.webp" alt="Fake password page showing Server error. Please try again later; the email is masked" width="1252" height="726"></button><figcaption><b>Fig 22</b> The crash on a machine without a graphics card. Nothing was sent. <span class="meta">oglocker[.]shop/id/login · 22:34:17 UTC</span></figcaption></figure></div></article><article class="stage" id="stage-5"><h3><span class="sn">Stage 5</span>A captcha that belongs to Epic</h3><div class="solo"><figure class="shot "><button type="button" class="zoom" data-zoom="img/07-login-captcha.webp" data-cap="Fig 07. The first captcha, right after the password. oglocker[.]shop · 23:18:15 UTC" aria-label="Enlarge figure 07"><img src="img/07-login-captcha.webp" alt="An hCaptcha puzzle asking to identify two characters partly hidden behind a line, over the fake sign-in page" width="1252" height="726"></button><figcaption><b>Fig 07</b> The first captcha, right after the password. <span class="meta">oglocker[.]shop · 23:18:15 UTC</span></figcaption></figure></div><dl class="trio"><div><dt>What you see</dt><dd>An hCaptcha puzzle, for example "Identify the TWO characters that are partially hidden behind a line".</dd></div><div><dt>Behind the page</dt><dd>The browser loaded hCaptcha with site key <code>91e4137f…</code> and told hCaptcha the site was <code>www.epicgames[.]com</code>. The challenge data came from the scam server's reply. After solving, the token went back to <code>/login</code> and the next reply asked for the email code.</dd></div><div><dt>Why it matters</dt><dd>Epic protects its sign-in with a captcha. The scam server cannot solve it, so the victim solves Epic's captcha for the attacker. That role of the captcha is inferred; the requests are recorded.</dd></div></dl></article><article class="stage" id="stage-6"><h3><span class="sn">Stage 6</span>The two-factor code</h3><div class="solo"><figure class="shot "><button type="button" class="zoom" data-zoom="img/08-code-page.webp" data-cap="Fig 08. The code page after the first captcha. oglocker[.]shop · 23:18:55 UTC" aria-label="Enlarge figure 08"><img src="img/08-code-page.webp" alt="Fake Enter Security Code page with six empty boxes; the partial email is masked" width="1252" height="726"></button><figcaption><b>Fig 08</b> The code page after the first captcha. <span class="meta">oglocker[.]shop · 23:18:55 UTC</span></figcaption></figure></div><figure class="shot ann"><div class="ann-row"><div class="ann-img"><button type="button" class="zoom" data-zoom="img/08w.webp" data-cap="Fig 08w. The server&#x27;s instruction that opened it. recorder · 23:18:22 UTC" aria-label="Enlarge figure 08w"><img src="img/08w.webp" alt="Recorder showing the server reply next = 2fa, ask victim for the security code" width="650" height="728"></button><svg viewBox="0 0 734 728" aria-hidden="true"><g class="k-cap"><path class="halo" d="M697 268H664.2V527H607"/><path class="wire" d="M697 268H664.2V527H607"/><path class="tip" d="M598 527l12 -6v12z"/><circle cx="714" cy="268" r="17"/><text x="714" y="274.5">1</text></g><g class="k-res"><path class="halo" d="M697 372H672.8V543H535"/><path class="wire" d="M697 372H672.8V543H535"/><path class="tip" d="M526 543l12 -6v12z"/><circle cx="714" cy="372" r="17"/><text x="714" y="378.5">2</text></g><g class="k-req"><path class="halo" d="M697 476H681.2V575H327"/><path class="wire" d="M697 476H681.2V575H327"/><path class="tip" d="M318 575l12 -6v12z"/><circle cx="714" cy="476" r="17"/><text x="714" y="482.5">3</text></g><g class="k-res"><path class="halo" d="M697 580H689.8V623H543"/><path class="wire" d="M697 580H689.8V623H543"/><path class="tip" d="M534 623l12 -6v12z"/><circle cx="714" cy="580" r="17"/><text x="714" y="586.5">4</text></g><g class="k-srv"><path class="halo" d="M697 684H677.0V671H575"/><path class="wire" d="M697 684H677.0V671H575"/><path class="tip" d="M566 671l12 -6v12z"/><circle cx="714" cy="684" r="17"/><text x="714" y="690.5">5</text></g></svg></div><ol class="notes"><li class="k-cap" style="--y:36.81%"><span class="no">1</span><div><small>Captcha request</small><b>POST checkcaptcha</b><p>The solved puzzle goes to hCaptcha to be checked.</p></div></li><li class="k-res" style="--y:51.10%"><span class="no">2</span><div><small>Response</small><b>200 in 202 ms</b><p>hCaptcha&#x27;s reply. The page now holds a captcha token.</p></div></li><li class="k-req" style="--y:65.38%"><span class="no">3</span><div><small>Request</small><b>POST /login</b><p>Email and password again, this time with the captcha token.</p></div></li><li class="k-res" style="--y:79.67%"><span class="no">4</span><div><small>Response</small><b>200 in 1315 ms</b><p>Reply to /login. Epic created its code email just before this arrived.</p></div></li><li class="k-srv" style="--y:93.96%"><span class="no">5</span><div><small>Instruction</small><b>next = 2fa</b><p>What that reply told the page to do: ask the victim for Epic&#x27;s code.</p></div></li></ol></div><figcaption><b>Fig 08w</b> The server&#x27;s instruction that opened it. <span class="meta">recorder · 23:18:22 UTC</span></figcaption></figure><div class="solo narrow"><figure class="shot "><button type="button" class="zoom" data-zoom="img/09-2fa-email.webp" data-cap="Fig 09. The real Epic email in the disposable inbox. Code, name and address are masked. author&#x27;s screenshot · email created 23:18:22.586 UTC" aria-label="Enlarge figure 09"><img src="img/09-2fa-email.webp" alt="Real Epic email titled Your two-factor sign in code; the code, name and inbox address are masked" width="1064" height="978"></button><figcaption><b>Fig 09</b> The real Epic email in the disposable inbox. Code, name and address are masked. <span class="meta">author&#x27;s screenshot · email created 23:18:22.586 UTC</span></figcaption></figure></div><dl class="trio"><div><dt>What you see</dt><dd>"Enter Security Code" with six boxes and the partly hidden email address, which is masked here. In the inbox, a real Epic email titled "Your two-factor sign in code": "You recently tried to log in from a new device, browser, or location."</dd></div><div><dt>Behind the page</dt><dd>Epic created that email at 23:18:22.586, 1.1 s after our captcha token left the browser and 0.3 s before the scam server answered <code class="nx">next = 2fa</code>. Our browser never contacted Epic's sign-in servers. The code then went to <code>/login</code> with the email and password again. The server asked for one more captcha (<code class="nx">next = 2fa_captcha</code>) and then answered <code class="nx">next = logged</code>.</dd></div><div><dt>Why it matters</dt><dd>Epic sent the code because someone was signing in at that moment with the stolen password. The only party holding it was the scam server.</dd></div></dl><div class="solo"><figure class="shot "><button type="button" class="zoom" data-zoom="img/10-2fa-captcha.webp" data-cap="Fig 10. A second captcha before the code is accepted. oglocker[.]shop · 23:20:37 UTC" aria-label="Enlarge figure 10"><img src="img/10-2fa-captcha.webp" alt="A second hCaptcha puzzle over the code page" width="1252" height="726"></button><figcaption><b>Fig 10</b> A second captcha before the code is accepted. <span class="meta">oglocker[.]shop · 23:20:37 UTC</span></figcaption></figure></div><figure class="shot ann"><div class="ann-row"><div class="ann-img"><button type="button" class="zoom" data-zoom="img/10w.webp" data-cap="Fig 10w. The code leaving, and the captcha request. recorder · 23:20:18 to 23:20:36 UTC" aria-label="Enlarge figure 10w"><img src="img/10w.webp" alt="Recorder showing POST /login stealing email, password and 2FA code, then next = 2fa_captcha" width="670" height="804"></button><svg viewBox="0 0 754 804" aria-hidden="true"><g class="k-req"><path class="halo" d="M717 159H711.2V159H319"/><path class="wire" d="M717 159H711.2V159H319"/><path class="tip" d="M310 159l12 -6v12z"/><circle cx="734" cy="159" r="17"/><text x="734" y="165.5">1</text></g><g class="k-rel"><path class="halo" d="M717 294H705.5V294H615"/><path class="wire" d="M717 294H705.5V294H615"/><path class="tip" d="M606 294l12 -6v12z"/><circle cx="734" cy="294" r="17"/><text x="734" y="300.5">2</text></g><g class="k-res"><path class="halo" d="M717 398H699.8V309H255"/><path class="wire" d="M717 398H699.8V309H255"/><path class="tip" d="M246 309l12 -6v12z"/><circle cx="734" cy="398" r="17"/><text x="734" y="404.5">3</text></g><g class="k-srv"><path class="halo" d="M717 502H694.2V399H287"/><path class="wire" d="M717 502H694.2V399H287"/><path class="tip" d="M278 399l12 -6v12z"/><circle cx="734" cy="502" r="17"/><text x="734" y="508.5">4</text></g><g class="k-cap"><path class="halo" d="M717 606H688.5V579H615"/><path class="wire" d="M717 606H688.5V579H615"/><path class="tip" d="M606 579l12 -6v12z"/><circle cx="734" cy="606" r="17"/><text x="734" y="612.5">5</text></g><g class="k-res"><path class="halo" d="M717 710H682.8V609H247"/><path class="wire" d="M717 710H682.8V609H247"/><path class="tip" d="M238 609l12 -6v12z"/><circle cx="734" cy="710" r="17"/><text x="734" y="716.5">6</text></g></svg></div><ol class="notes"><li class="k-req" style="--y:19.78%"><span class="no">1</span><div><small>Request</small><b>POST /login</b><p>The code from Epic&#x27;s email leaves, with the email and password.</p></div></li><li class="k-rel" style="--y:36.57%"><span class="no">2</span><div><small>Captcha via scam server</small><b>POST /id/hcaptcha/…</b><p>The page starts calling hCaptcha through the scam server as well.</p></div></li><li class="k-res" style="--y:49.50%"><span class="no">3</span><div><small>Response</small><b>200 in 2279 ms</b><p>Reply to the /login request above.</p></div></li><li class="k-srv" style="--y:62.44%"><span class="no">4</span><div><small>Instruction</small><b>next = 2fa_captcha</b><p>What that reply told the page to do: solve another captcha before the code is used.</p></div></li><li class="k-cap" style="--y:75.37%"><span class="no">5</span><div><small>Captcha request</small><b>POST getcaptcha</b><p>The browser asks hCaptcha for the puzzle shown in Fig 10.</p></div></li><li class="k-res" style="--y:88.31%"><span class="no">6</span><div><small>Response</small><b>200 in 310 ms</b><p>hCaptcha sends the puzzle.</p></div></li></ol></div><figcaption><b>Fig 10w</b> The code leaving, and the captcha request. <span class="meta">recorder · 23:20:18 to 23:20:36 UTC</span></figcaption></figure><div class="solo"><figure class="shot "><button type="button" class="zoom" data-zoom="img/11-logged.webp" data-cap="Fig 11. After next = logged the page asks for yet another captcha. oglocker[.]shop · 23:21:15 UTC" aria-label="Enlarge figure 11"><img src="img/11-logged.webp" alt="A captcha shown after login, over the code page" width="1252" height="726"></button><figcaption><b>Fig 11</b> After <code class="nx">next = logged</code> the page asks for yet another captcha. <span class="meta">oglocker[.]shop · 23:21:15 UTC</span></figcaption></figure></div><figure class="shot ann"><div class="ann-row"><div class="ann-img"><button type="button" class="zoom" data-zoom="img/11w.webp" data-cap="Fig 11w. The moment the scam server reports a working login. recorder · 23:20:55 UTC" aria-label="Enlarge figure 11w"><img src="img/11w.webp" alt="Recorder showing SCAM SERVER next = logged, real Epic accepted the login" width="670" height="804"></button><svg viewBox="0 0 754 804" aria-hidden="true"><g class="k-cap"><path class="halo" d="M717 159H711.2V159H615"/><path class="wire" d="M717 159H711.2V159H615"/><path class="tip" d="M606 159l12 -6v12z"/><circle cx="734" cy="159" r="17"/><text x="734" y="165.5">1</text></g><g class="k-res"><path class="halo" d="M717 263H705.5V204H263"/><path class="wire" d="M717 263H705.5V204H263"/><path class="tip" d="M254 204l12 -6v12z"/><circle cx="734" cy="263" r="17"/><text x="734" y="269.5">2</text></g><g class="k-req"><path class="halo" d="M717 367H699.8V234H319"/><path class="wire" d="M717 367H699.8V234H319"/><path class="tip" d="M310 234l12 -6v12z"/><circle cx="734" cy="367" r="17"/><text x="734" y="373.5">3</text></g><g class="k-res"><path class="halo" d="M717 471H694.2V429H263"/><path class="wire" d="M717 471H694.2V429H263"/><path class="tip" d="M254 429l12 -6v12z"/><circle cx="734" cy="471" r="17"/><text x="734" y="477.5">4</text></g><g class="k-srv"><path class="halo" d="M717 575H688.5V459H247"/><path class="wire" d="M717 575H688.5V459H247"/><path class="tip" d="M238 459l12 -6v12z"/><circle cx="734" cy="575" r="17"/><text x="734" y="581.5">5</text></g><g class="k-rel"><path class="halo" d="M717 679H682.8V564H615"/><path class="wire" d="M717 679H682.8V564H615"/><path class="tip" d="M606 564l12 -6v12z"/><circle cx="734" cy="679" r="17"/><text x="734" y="685.5">6</text></g></svg></div><ol class="notes"><li class="k-cap" style="--y:19.78%"><span class="no">1</span><div><small>Captcha request</small><b>POST checkcaptcha</b><p>The answer to the Fig 10 puzzle goes to hCaptcha.</p></div></li><li class="k-res" style="--y:32.71%"><span class="no">2</span><div><small>Response</small><b>captcha solved: YES</b><p>hCaptcha accepts the answer.</p></div></li><li class="k-req" style="--y:45.65%"><span class="no">3</span><div><small>Request</small><b>POST /login</b><p>Email, password, code and captcha token, all together.</p></div></li><li class="k-res" style="--y:58.58%"><span class="no">4</span><div><small>Response</small><b>200 in 12618 ms</b><p>Reply to /login. The long wait fits the server signing in to Epic.</p></div></li><li class="k-srv" style="--y:71.52%"><span class="no">5</span><div><small>Instruction</small><b>next = logged</b><p>The login worked. The scam server is now inside the account.</p></div></li><li class="k-rel" style="--y:84.45%"><span class="no">6</span><div><small>Captcha via scam server</small><b>POST /id/hcaptcha/…</b><p>The next captcha is fetched through the scam server, not directly from hCaptcha.</p></div></li></ol></div><figcaption><b>Fig 11w</b> The moment the scam server reports a working login. <span class="meta">recorder · 23:20:55 UTC</span></figcaption></figure><div class="aside err"><b class="tag">Wrong and late codes</b><span class="st" aria-hidden="true">ERR</span>A made-up code, 000000, came back as "The security code is invalid or expired." The page could only know that by asking Epic. A real code entered six minutes late went through five captchas and ended with "Login Error", which the server labelled "Captcha verification failed".</div><div class="grid2"><figure class="shot "><button type="button" class="zoom" data-zoom="img/20-wrong-code.webp" data-cap="Fig 20. A made-up code is rejected. oglocker[.]shop · 22:53:57 UTC" aria-label="Enlarge figure 20"><img src="img/20-wrong-code.webp" alt="Fake code page with a red box reading The security code is invalid or expired" width="1252" height="726"></button><figcaption><b>Fig 20</b> A made-up code is rejected. <span class="meta">oglocker[.]shop · 22:53:57 UTC</span></figcaption></figure><figure class="shot "><button type="button" class="zoom" data-zoom="img/21-login-error.webp" data-cap="Fig 21. A late code ends in an error and a restart. oglocker[.]shop · 23:00:09 UTC" aria-label="Enlarge figure 21"><img src="img/21-login-error.webp" alt="Fake password page with a Login Error box: an error prevented your account from logging in" width="1252" height="726"></button><figcaption><b>Fig 21</b> A late code ends in an error and a restart. <span class="meta">oglocker[.]shop · 23:00:09 UTC</span></figcaption></figure></div></article><article class="stage" id="stage-7"><h3><span class="sn">Stage 7</span>The email change</h3><div class="solo"><figure class="shot "><button type="button" class="zoom" data-zoom="img/12-security-check.webp" data-cap="Fig 12. &quot;Additional security check&quot; right after login. oglocker[.]shop · 23:22:15 UTC" aria-label="Enlarge figure 12"><img src="img/12-security-check.webp" alt="Fake Additional security check page asking for a new 6-digit code; the address is masked" width="1252" height="726"></button><figcaption><b>Fig 12</b> &quot;Additional security check&quot; right after login. <span class="meta">oglocker[.]shop · 23:22:15 UTC</span></figcaption></figure></div><figure class="shot ann"><div class="ann-row"><div class="ann-img"><button type="button" class="zoom" data-zoom="img/12w.webp" data-cap="Fig 12w. The server switching to the takeover step. recorder · 23:21:53 UTC" aria-label="Enlarge figure 12w"><img src="img/12w.webp" alt="Recorder showing SCAM SERVER next = otp_rqdata, logged in to real Epic, starting email-change takeover" width="670" height="804"></button><svg viewBox="0 0 754 804" aria-hidden="true"><g class="k-req"><path class="halo" d="M717 84H705.5V84H319"/><path class="wire" d="M717 84H705.5V84H319"/><path class="tip" d="M310 84l12 -6v12z"/><circle cx="734" cy="84" r="17"/><text x="734" y="90.5">1</text></g><g class="k-res"><path class="halo" d="M717 188H688.5V129H255"/><path class="wire" d="M717 188H688.5V129H255"/><path class="tip" d="M246 129l12 -6v12z"/><circle cx="734" cy="188" r="17"/><text x="734" y="194.5">2</text></g><g class="k-rel"><path class="halo" d="M717 344H685.7V534H615"/><path class="wire" d="M717 344H685.7V534H615"/><path class="tip" d="M606 534l12 -6v12z"/><circle cx="734" cy="344" r="17"/><text x="734" y="350.5">3</text></g><g class="k-res"><path class="halo" d="M717 448H697.0V579H263"/><path class="wire" d="M717 448H697.0V579H263"/><path class="tip" d="M254 579l12 -6v12z"/><circle cx="734" cy="448" r="17"/><text x="734" y="454.5">4</text></g><g class="k-req"><path class="halo" d="M717 552H708.3V609H319"/><path class="wire" d="M717 552H708.3V609H319"/><path class="tip" d="M310 609l12 -6v12z"/><circle cx="734" cy="552" r="17"/><text x="734" y="558.5">5</text></g><g class="k-res"><path class="halo" d="M717 656H705.5V639H255"/><path class="wire" d="M717 656H705.5V639H255"/><path class="tip" d="M246 639l12 -6v12z"/><circle cx="734" cy="656" r="17"/><text x="734" y="662.5">6</text></g><g class="k-srv"><path class="halo" d="M717 760H688.5V684H279"/><path class="wire" d="M717 760H688.5V684H279"/><path class="tip" d="M270 684l12 -6v12z"/><circle cx="734" cy="760" r="17"/><text x="734" y="766.5">7</text></g></svg></div><ol class="notes"><li class="k-req" style="--y:10.45%"><span class="no">1</span><div><small>Request</small><b>POST /login</b><p>The first captcha token after login.</p></div></li><li class="k-res" style="--y:23.38%"><span class="no">2</span><div><small>Response</small><b>200 in 4954 ms</b><p>Reply to /login. The page then loads another captcha.</p></div></li><li class="k-rel" style="--y:42.79%"><span class="no">3</span><div><small>Captcha via scam server</small><b>POST /id/hcaptcha/…</b><p>The second answer is checked through the scam server.</p></div></li><li class="k-res" style="--y:55.72%"><span class="no">4</span><div><small>Response</small><b>captcha solved: YES</b><p>The answer is accepted.</p></div></li><li class="k-req" style="--y:68.66%"><span class="no">5</span><div><small>Request</small><b>POST /login</b><p>The second captcha token goes in.</p></div></li><li class="k-res" style="--y:81.59%"><span class="no">6</span><div><small>Response</small><b>200 in 1672 ms</b><p>Epic created its &quot;Email Change Request&quot; email 0.3 s before this reply.</p></div></li><li class="k-srv" style="--y:94.53%"><span class="no">7</span><div><small>Instruction</small><b>next = otp_rqdata</b><p>The takeover starts: ask the victim for the email-change code.</p></div></li></ol></div><figcaption><b>Fig 12w</b> The server switching to the takeover step. <span class="meta">recorder · 23:21:53 UTC</span></figcaption></figure><div class="grid2"><figure class="shot "><button type="button" class="zoom" data-zoom="img/13-email-change-email.webp" data-cap="Fig 13. Epic&#x27;s &quot;Email Change Request&quot; code. The code and name are masked. author&#x27;s screenshot · email created 23:21:53.391 UTC" aria-label="Enlarge figure 13"><img src="img/13-email-change-email.webp" alt="Real Epic email titled Email Change Request with the code masked" width="1237" height="990"></button><figcaption><b>Fig 13</b> Epic&#x27;s &quot;Email Change Request&quot; code. The code and name are masked. <span class="meta">author&#x27;s screenshot · email created 23:21:53.391 UTC</span></figcaption></figure><figure class="shot "><button type="button" class="zoom" data-zoom="img/15-email-updated.webp" data-cap="Fig 15. Epic confirms the change to the attacker&#x27;s address. author&#x27;s screenshot · email created 23:23:44.831 UTC" aria-label="Enlarge figure 15"><img src="img/15-email-updated.webp" alt="Real Epic email saying the email address was changed to g***9@outlook.com, from IP 94.192.x.x near Ashburn, United States, at 11:23 pm UTC" width="994" height="1212"></button><figcaption><b>Fig 15</b> Epic confirms the change to the attacker&#x27;s address. <span class="meta">author&#x27;s screenshot · email created 23:23:44.831 UTC</span></figcaption></figure></div><div class="solo"><figure class="shot "><button type="button" class="zoom" data-zoom="img/14-code-submitted.webp" data-cap="Fig 14. The email-change code goes in. The code is masked. oglocker[.]shop · 23:23:07 UTC" aria-label="Enlarge figure 14"><img src="img/14-code-submitted.webp" alt="Additional security check with the code boxes masked and the button reading Preparing verification" width="1252" height="726"></button><figcaption><b>Fig 14</b> The email-change code goes in. The code is masked. <span class="meta">oglocker[.]shop · 23:23:07 UTC</span></figcaption></figure></div><figure class="shot ann"><div class="ann-row"><div class="ann-img"><button type="button" class="zoom" data-zoom="img/14w.webp" data-cap="Fig 14w. The server asks for a captcha before using it. recorder · 23:22:55 to 23:23:10 UTC" aria-label="Enlarge figure 14w"><img src="img/14w.webp" alt="Recorder showing POST /login stealing email, password and 2FA code, then next = otp_retry" width="670" height="804"></button><svg viewBox="0 0 754 804" aria-hidden="true"><g class="k-req"><path class="halo" d="M717 369H709.8V369H319"/><path class="wire" d="M717 369H709.8V369H319"/><path class="tip" d="M310 369l12 -6v12z"/><circle cx="734" cy="369" r="17"/><text x="734" y="375.5">1</text></g><g class="k-res"><path class="halo" d="M717 473H701.2V429H255"/><path class="wire" d="M717 473H701.2V429H255"/><path class="tip" d="M246 429l12 -6v12z"/><circle cx="734" cy="473" r="17"/><text x="734" y="479.5">2</text></g><g class="k-srv"><path class="halo" d="M717 577H692.8V534H271"/><path class="wire" d="M717 577H692.8V534H271"/><path class="tip" d="M262 534l12 -6v12z"/><circle cx="734" cy="577" r="17"/><text x="734" y="583.5">3</text></g><g class="k-rel"><path class="halo" d="M717 681H684.2V609H615"/><path class="wire" d="M717 681H684.2V609H615"/><path class="tip" d="M606 609l12 -6v12z"/><circle cx="734" cy="681" r="17"/><text x="734" y="687.5">4</text></g></svg></div><ol class="notes"><li class="k-req" style="--y:45.90%"><span class="no">1</span><div><small>Request</small><b>POST /login</b><p>The recorder labels this &quot;2FA code&quot;, but it is the email-change code from Fig 13.</p></div></li><li class="k-res" style="--y:58.83%"><span class="no">2</span><div><small>Response</small><b>200 in 5531 ms</b><p>Reply to /login.</p></div></li><li class="k-srv" style="--y:71.77%"><span class="no">3</span><div><small>Instruction</small><b>next = otp_retry</b><p>What that reply told the page to do: solve a captcha, then send the code again.</p></div></li><li class="k-rel" style="--y:84.70%"><span class="no">4</span><div><small>Captcha via scam server</small><b>POST /id/hcaptcha/…</b><p>The new captcha is loaded through the scam server.</p></div></li></ol></div><figcaption><b>Fig 14w</b> The server asks for a captcha before using it. <span class="meta">recorder · 23:22:55 to 23:23:10 UTC</span></figcaption></figure><dl class="trio"><div><dt>What you see</dt><dd>"Additional security check. We have sent you a new 6-digit code to complete the procedure." The page never says the code is for an email change. Epic's email does: "Email Change Request… You made a request to update the email address for your Epic Games account."</dd></div><div><dt>Behind the page</dt><dd>After <code class="nx">next = logged</code>, the captchas were fetched and checked through the scam server itself (<code>/id/hcaptcha/…/getcaptcha</code> and <code>/checkcaptcha</code>) with a second site key, <code>4d1171af…</code>, that the page ties to accounts.epicgames[.]com. Two captchas later the reply was <code class="nx">next = otp_rqdata</code>, and Epic had created the "Email Change Request" email 0.3 s earlier. The code went to <code>/login</code> (<code class="nx">next = otp_retry</code>), then again with a captcha (<code class="nx">next = logged</code>). Epic's "Email Address Changed" notice followed: new address g***9@outlook[.]com, request from 94.192.x.x near Ashburn, United States.</dd></div><div><dt>Why it matters</dt><dd>The second code is the takeover. Once the email changes, every future code and reset link goes to the attacker.</dd></div></dl></article><article class="stage" id="stage-8"><h3><span class="sn">Stage 8</span>The fake success page</h3><div class="solo"><figure class="shot "><button type="button" class="zoom" data-zoom="img/16-reward-sent.webp" data-cap="Fig 16. The final screen. oglocker[.]shop · 23:24:11 UTC" aria-label="Enlarge figure 16"><img src="img/16-reward-sent.webp" alt="Fake page reading Reward Sent Successfully, delivery typically takes up to 24 hours, with a Return to store button" width="1252" height="726"></button><figcaption><b>Fig 16</b> The final screen. <span class="meta">oglocker[.]shop · 23:24:11 UTC</span></figcaption></figure></div><figure class="shot ann"><div class="ann-row"><div class="ann-img"><button type="button" class="zoom" data-zoom="img/16w.webp" data-cap="Fig 16w. The last instruction. recorder · 23:24:03 UTC" aria-label="Enlarge figure 16w"><img src="img/16w.webp" alt="Recorder showing SCAM SERVER next = ok, fake reward sent success screen" width="670" height="804"></button><svg viewBox="0 0 754 804" aria-hidden="true"><g class="k-req"><path class="halo" d="M717 136H697.0V174H319"/><path class="wire" d="M717 136H697.0V174H319"/><path class="tip" d="M310 174l12 -6v12z"/><circle cx="734" cy="136" r="17"/><text x="734" y="142.5">1</text></g><g class="k-res"><path class="halo" d="M717 240H705.5V234H255"/><path class="wire" d="M717 240H705.5V234H255"/><path class="tip" d="M246 234l12 -6v12z"/><circle cx="734" cy="240" r="17"/><text x="734" y="246.5">2</text></g><g class="k-srv"><path class="halo" d="M717 344H688.5V264H247"/><path class="wire" d="M717 344H688.5V264H247"/><path class="tip" d="M238 264l12 -6v12z"/><circle cx="734" cy="344" r="17"/><text x="734" y="350.5">3</text></g><g class="k-res"><path class="halo" d="M717 448H688.5V579H263"/><path class="wire" d="M717 448H688.5V579H263"/><path class="tip" d="M254 579l12 -6v12z"/><circle cx="734" cy="448" r="17"/><text x="734" y="454.5">4</text></g><g class="k-req"><path class="halo" d="M717 552H705.5V609H319"/><path class="wire" d="M717 552H705.5V609H319"/><path class="tip" d="M310 609l12 -6v12z"/><circle cx="734" cy="552" r="17"/><text x="734" y="558.5">5</text></g><g class="k-res"><path class="halo" d="M717 656H705.5V654H255"/><path class="wire" d="M717 656H705.5V654H255"/><path class="tip" d="M246 654l12 -6v12z"/><circle cx="734" cy="656" r="17"/><text x="734" y="662.5">6</text></g><g class="k-srv"><path class="halo" d="M717 760H688.5V684H223"/><path class="wire" d="M717 760H688.5V684H223"/><path class="tip" d="M214 684l12 -6v12z"/><circle cx="734" cy="760" r="17"/><text x="734" y="766.5">7</text></g></svg></div><ol class="notes"><li class="k-req" style="--y:16.92%"><span class="no">1</span><div><small>Request</small><b>POST /login</b><p>The email-change code again, now with a captcha token.</p></div></li><li class="k-res" style="--y:29.85%"><span class="no">2</span><div><small>Response</small><b>200 in 8908 ms</b><p>Reply to /login.</p></div></li><li class="k-srv" style="--y:42.79%"><span class="no">3</span><div><small>Instruction</small><b>next = logged</b><p>Here this means the email change went through. The recorder&#x27;s &quot;accepted the login&quot; label is generic.</p></div></li><li class="k-res" style="--y:55.72%"><span class="no">4</span><div><small>Response</small><b>captcha solved: YES</b><p>One last captcha is accepted.</p></div></li><li class="k-req" style="--y:68.66%"><span class="no">5</span><div><small>Request</small><b>POST /login</b><p>The final captcha token goes in.</p></div></li><li class="k-res" style="--y:81.59%"><span class="no">6</span><div><small>Response</small><b>200 in 5673 ms</b><p>Reply to /login.</p></div></li><li class="k-srv" style="--y:94.53%"><span class="no">7</span><div><small>Instruction</small><b>next = ok</b><p>The page shows the fake &quot;Reward Sent&quot; screen.</p></div></li></ol></div><figcaption><b>Fig 16w</b> The last instruction. <span class="meta">recorder · 23:24:03 UTC</span></figcaption></figure><dl class="trio"><div><dt>What you see</dt><dd>"Reward Sent Successfully. Congratulations! The bonus content has been dispatched to your account. Delivery typically takes up to 24 hours. You can now return to the main page."</dd></div><div><dt>Behind the page</dt><dd>The final reply was <code class="nx">next = ok</code> with <code>landingType = giveaway</code>. It also set <code>auth_token</code> and <code>session_id</code> cookies for 24 hours.</dd></div><div><dt>Why it matters</dt><dd>The 24-hour promise keeps the victim waiting instead of contacting Epic while the attacker uses or sells the account.</dd></div></dl></article><article class="stage" id="stage-9"><h3><span class="sn">Stage 9</span>Locked out</h3><div class="grid3"><figure class="shot "><button type="button" class="zoom" data-zoom="img/17-account-info.webp" data-cap="Fig 17. The real Epic account page now lists the attacker&#x27;s address. epicgames[.]com · author&#x27;s screenshot, after 23:24 UTC" aria-label="Enlarge figure 17"><img src="img/17-account-info.webp" alt="Epic account information showing the email address g***9@outlook.com; the account ID and display name are masked" width="826" height="242"></button><figcaption><b>Fig 17</b> The real Epic account page now lists the attacker&#x27;s address. <span class="meta">epicgames[.]com · author&#x27;s screenshot, after 23:24 UTC</span></figcaption></figure><figure class="shot "><button type="button" class="zoom" data-zoom="img/18-check-inbox-attacker.webp" data-cap="Fig 18. Signing in now sends codes to the attacker. epicgames[.]com · author&#x27;s screenshot, after 23:24 UTC" aria-label="Enlarge figure 18"><img src="img/18-check-inbox-attacker.webp" alt="Epic Check Your Inbox prompt sending the code to g***9@outlook.com" width="699" height="430"></button><figcaption><b>Fig 18</b> Signing in now sends codes to the attacker. <span class="meta">epicgames[.]com · author&#x27;s screenshot, after 23:24 UTC</span></figcaption></figure><figure class="shot "><button type="button" class="zoom" data-zoom="img/19-2fa-lockout.webp" data-cap="Fig 19. Security settings need a code the account owner can no longer receive. epicgames[.]com · author&#x27;s screenshot, after 23:24 UTC" aria-label="Enlarge figure 19"><img src="img/19-2fa-lockout.webp" alt="Epic Password and security page with a Two-factor authentication required dialog" width="1330" height="1008"></button><figcaption><b>Fig 19</b> Security settings need a code the account owner can no longer receive. <span class="meta">epicgames[.]com · author&#x27;s screenshot, after 23:24 UTC</span></figcaption></figure></div><dl class="trio"><div><dt>What you see</dt><dd>On the real Epic site: the account email is g***9@outlook[.]com with a padlock beside it, sign-in codes go to that address, and "Password and security" opens a "Two-factor authentication required" box first.</dd></div><div><dt>Behind the page</dt><dd>Epic is behaving correctly. It trusts the new email because the change was confirmed with a valid code. Epic allows one email change every 90 days, so the account owner cannot simply change it back.</dd></div><div><dt>Why it matters</dt><dd>The victim cannot reset the password or remove the attacker through normal settings. Recovery has to go through Epic Player Support.</dd></div></dl><div class="aside good"><b class="tag">One real link</b><span class="st" aria-hidden="true">OK</span>"Forgot password?" opened Epic's genuine reset page in a pop-up. Mixing real Epic pages into the fake makes the whole thing feel legitimate.</div><div class="solo narrow"><figure class="shot "><button type="button" class="zoom" data-zoom="img/23-forgot-password-real-epic.webp" data-cap="Fig 23. The real reset page, opened from the fake sign-in. www.epicgames[.]com/id/login/forgot-password · 22:33:48 UTC" aria-label="Enlarge figure 23"><img src="img/23-forgot-password-real-epic.webp" alt="The real Epic Games reset your password page opened in a pop-up window" width="1280" height="760"></button><figcaption><b>Fig 23</b> The real reset page, opened from the fake sign-in. <span class="meta">www.epicgames[.]com/id/login/forgot-password · 22:33:48 UTC</span></figcaption></figure></div></article>
+</section>
+<section id="requests"><h2><span class="n">4</span>Recorded requests</h2>
+<div class="col flow-text"><p>The rows below are the requests that mark each stage. Repeated telemetry and the page's images and fonts are left out. In visit 4 the browser made 190 requests to the scam server, every one over HTTP/3, and none to Epic's sign-in servers.</p></div>
+<div class="tbl"><table><thead><tr><th>Time (UTC)</th><th>Method</th><th>Domain</th><th>Path</th><th>Status</th><th>Purpose</th></tr></thead><tbody><tr class="sub"><td colspan="6">Visit 1: the gate and the store</td></tr><tr><td class="t">22:31:49</td><td class="t get">GET</td><td class="p">oglocker[.]shop</td><td class="p">/</td><td class="t ok">200</td><td>SilkGuard gate page, title &quot;Loading&quot;</td></tr><tr><td class="t">22:31:50</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/.rt/ce</td><td class="t ok">204</td><td>Gate reports the browser environment</td></tr><tr><td class="t">22:32:22</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/.rt/captcha/verify</td><td class="t ok">200</td><td>Puzzle answer, 60+ browser checks, mouse trail, proof of work</td></tr><tr><td class="t">22:32:23</td><td class="t get">GET</td><td class="p">oglocker[.]shop</td><td class="p">/.rt/cookie-check?tier=captcha</td><td class="t ok">200</td><td>Confirms the gate cookie, then the store loads</td></tr><tr><td class="t">22:32:24</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/___init</td><td class="t ok">200</td><td>Page fingerprint: canvas, screen, language, time zone</td></tr><tr><td class="t">22:32:25 on</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/.rt/r</td><td class="t ok">204</td><td>Session-replay chunks (35 in this visit)</td></tr><tr><td class="t">22:32:26</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/___trap</td><td class="t ok">200</td><td>Bot-trap report: &quot;timing_anomaly&quot;</td></tr><tr><td class="t">22:32:36 on</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/.rt/e</td><td class="t ok">204</td><td>Analytics events: clicks, field focus, rage clicks (50)</td></tr><tr><td class="t">22:32:47</td><td class="t get">GET</td><td class="p">oglocker[.]shop</td><td class="p">/id/login?return_to=…&amp;state=…</td><td class="t ok">200</td><td>Fake Epic sign-in page</td></tr><tr><td class="t">22:33:44</td><td class="t get">GET</td><td class="p">www.epicgames[.]com</td><td class="p">/id/login/forgot-password</td><td class="t ok">200</td><td>&quot;Forgot password?&quot; opens the real Epic page</td></tr><tr class="sub"><td colspan="6">Visit 4: the takeover</td></tr><tr><td class="t">23:17:10</td><td class="t get">GET</td><td class="p">oglocker[.]shop</td><td class="p">/</td><td class="t ok">200</td><td>Store page (gate already passed)</td></tr><tr><td class="t">23:17:36</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/id/preinit</td><td class="t ok">200</td><td>Email only, on Continue; server returns flow_id</td></tr><tr><td class="t">23:17:56</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/login</td><td class="t ok">200</td><td>Email, password, fingerprint, ad fields → <code class="nx">next = login</code></td></tr><tr><td class="t">23:18:21</td><td class="t post">POST</td><td class="p">api.hcaptcha[.]com</td><td class="p">/checkcaptcha/91e4137f…</td><td class="t ok">200</td><td>Captcha for host www.epicgames[.]com solved</td></tr><tr><td class="t">23:18:21</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/login</td><td class="t ok">200</td><td>Same data plus captcha token → <code class="nx">next = 2fa</code></td></tr><tr><td class="t">23:20:18</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/login</td><td class="t ok">200</td><td>Email, password and the real 2FA code → <code class="nx">next = 2fa_captcha</code></td></tr><tr><td class="t">23:20:43</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/login</td><td class="t ok">200</td><td>Code plus captcha token → <code class="nx">next = logged</code></td></tr><tr><td class="t">23:20:59</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/id/hcaptcha/{id}/getcaptcha/4d1171af…</td><td class="t ok">200</td><td>Captcha now fetched through the scam server</td></tr><tr><td class="t">23:21:23</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/login</td><td class="t ok">200</td><td>First captcha token after login; another captcha followed</td></tr><tr><td class="t">23:21:51</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/login</td><td class="t ok">200</td><td>Second captcha token → <code class="nx">next = otp_rqdata</code> (email change)</td></tr><tr><td class="t">23:22:55</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/login</td><td class="t ok">200</td><td>Email-change code → <code class="nx">next = otp_retry</code></td></tr><tr><td class="t">23:23:28</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/login</td><td class="t ok">200</td><td>Email-change code plus captcha → <code class="nx">next = logged</code></td></tr><tr><td class="t">23:23:57</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/login</td><td class="t ok">200</td><td>Final captcha → <code class="nx">next = ok</code>; sets auth_token, session_id</td></tr><tr><td class="t">all visit</td><td class="t post">POST</td><td class="p">oglocker[.]shop</td><td class="p">/id/hc-diag</td><td class="t ok">204</td><td>Captcha-stage status beacons (26)</td></tr></tbody></table></div>
+</section>
+<section id="layers"><h2><span class="n">5</span>Layers 3 to 7</h2>
+<div class="col flow-text"><p>The same visits, read one network layer at a time, from what the browser saw down to the addresses packets travelled between.</p></div>
+<div class="stack">
+<article class="layer l7"><header><span>Layer 7</span><b>Application</b></header><ul>
+<li>DNS sent oglocker[.]shop to 103.192.229[.]3 through the VPN's resolver. One address served everything.</li>
+<li>Replies carry <code>x-powered-by: Express</code>, a Node.js web app. The gate page had different security headers (<code>x-frame-options</code>, <code>referrer-policy</code>), which points to a separate layer in front of the app.</li>
+<li>One endpoint, <code>/login</code>, runs the whole takeover. The <code>next</code> field in each reply picks the screen.</li>
+<li>The sign-in captchas were fetched and checked directly at hcaptcha[.]com with host www.epicgames[.]com. After login they went through the scam server's <code>/id/hcaptcha/</code> relay, which the page had already started calling at 23:20:20 (Fig 10w).</li>
+<li>Tracking: <code>/.rt/r</code> session replay, <code>/.rt/e</code> events, <code>/id/hc-diag</code> captcha-stage beacons, <code>/___init</code> fingerprint and <code>/___trap</code> bot trap.</li>
+<li>No HTML form posts and no WebSockets. Everything is ordinary request and reply.</li></ul></article>
+<article class="layer l6"><header><span>Layer 6</span><b>Presentation</b></header><ul>
+<li>TLS 1.3 on every connection. The scam certificate covers oglocker[.]shop and www, was issued by "YE2" (a Let's Encrypt intermediate name) and runs 8 Dec 2026 to 8 Mar 2027, so it was issued 16 days before the test.</li>
+<li>The scam server used TLS_AES_128_GCM_SHA256 with X25519. Epic and hCaptcha, both behind Cloudflare, also used the post-quantum hybrid X25519MLKEM768. The scam server did not offer it.</li>
+<li>JSON in both directions. The fingerprint hashes a canvas drawing two ways (MD5 and a TLSH fuzzy hash) and adds browser property lists and memory sizes.</li>
+<li>Captcha challenge data (<code>rqdata</code>) arrives as blobs of about 9.5 KB inside the <code>/login</code> replies.</li>
+<li>Developer messages in the browser console are in Russian, for example "Ответ от /login" ("response from /login") and "Ошибка процесса" ("process error").</li></ul></article>
+<article class="layer l5"><header><span>Layer 5</span><b>Session</b></header><ul>
+<li>A 32-character <code>flow_id</code> is issued at <code>/id/preinit</code>, sent in every <code>/login</code> body and in an <code>X-Flow-Id</code> header, and saved in the page's local storage. It ties every attempt to one server-side sign-in.</li>
+<li>Cookies hold the gate pass, a bot score, visitor and journey IDs, and a 20-minute login context renewed on every reply. See section 6.</li>
+<li>Captcha tokens are valid for 120 seconds, which is why slow solving sent the page back a step.</li>
+<li>The operator gets a running record: in visit 4, 46 replay posts (about 80 KB) and 34 event posts (about 117 KB). We searched them, and the password text itself did not appear.</li></ul></article>
+<article class="layer l4"><header><span>Layer 4</span><b>Transport</b></header><ul>
+<li>First contact used TCP port 443 with HTTP/2. The server answered <code>Alt-Svc: h3=":443"; ma=1800</code>, and the browser moved to QUIC over UDP port 443.</li>
+<li>Visit 4 used seven QUIC connections, all to 103.192.229[.]3:443. The longest lasted 131 s and carried about 1 MB.</li>
+<li>Connection setup took about 161 ms and the first byte about 181 ms, measured through the VPN.</li></ul></article>
+<article class="layer l3"><header><span>Layer 3</span><b>Network</b></header><ul>
+<li>103.192.229[.]3 sits in AS153622 (Madina IT), prefix 103.192.229.0/24. Its packets arrived with TTL 54, roughly 10 hops from our VPN exit in Miami, assuming a starting value of 64.</li>
+<li>IPv4 only. hCaptcha answered from Cloudflare addresses (104.18.12[.]205, 104.18.13[.]205, 104.19.229[.]21, 104.19.230[.]21).</li>
+<li>Epic recorded the email change from <b>94.192.x.x</b> near Ashburn, in AS6079 (RCN), a US home-internet provider. That is neither the scam server nor our VPN. The sign-ins to Epic leave from a third, home-looking address.</li>
+<li>Public scan data (urlscan, last 30 days) lists at least 41 other domains on 103.192.229[.]3, most Fortnite-themed and all titled "Loading", for example fn-locker[.]info, fnstat[.]one, infinite-fn[.]com, fortnitelock[.]app and og-return[.]com.</li></ul></article>
+</div></section>
+<section id="cookies"><h2><span class="n">6</span>Cookies</h2>
+<div class="col flow-text"><p>Names only. No cookie values were copied into this report. All of these were set by oglocker[.]shop. Each gate and bot cookie is set twice, once plain and once with the stricter <code>__Host-</code> prefix. The known signs from public scans, <code>sil_ses</code>, <code>sil_gate</code> and <code>__sg_pcid</code>, were all confirmed.</p></div>
+<div class="tbl"><table><thead><tr><th>Name</th><th>Lifetime</th><th>Flags</th><th>What it appears to do</th></tr></thead><tbody><tr><td class="p">sil_ses, __Host-sil_ses</td><td>24 h</td><td>HttpOnly, Secure, SameSite=None</td><td>Gate pass, present after the puzzle</td></tr><tr><td class="p">sil_gate, __Host-sil_gate</td><td>cleared after the puzzle</td><td>HttpOnly, Secure</td><td>Puzzle-in-progress marker</td></tr><tr><td class="p">sil_bm, __Host-sil_bm</td><td>12 h</td><td>HttpOnly, Secure</td><td>Bot score; the name imitates Cloudflare&#x27;s __cf_bm</td></tr><tr><td class="p">__sg_pcid</td><td>1 year</td><td>Secure, readable by page script</td><td>Long-term visitor ID</td></tr><tr><td class="p">__sg_journey</td><td>24 h</td><td>Secure, readable by page script</td><td>Funnel or journey ID</td></tr><tr><td class="p">_ui_ctx</td><td>20 min, renewed on every /login reply</td><td>HttpOnly, Secure, SameSite=Lax</td><td>Login-flow context</td></tr><tr><td class="p">auth_token, session_id</td><td>24 h</td><td>HttpOnly, Secure, SameSite=Strict</td><td>Set only with the final &quot;ok&quot; reply</td></tr><tr><td class="p">_protect</td><td>never set by a server header</td><td>created by page script</td><td>Sent with requests to the scam server</td></tr></tbody></table></div>
+<p class="offpath">hCaptcha's own cookies (<code>__cf_bm</code>, <code>__cflb</code>, <code>hmt_id</code>) also appeared. They are normal for any site using hCaptcha and are not part of the kit.</p>
+</section>
+<section id="takeover"><h2><span class="n">7</span>How the account was probably taken</h2>
+<div class="col flow-text"><p>The scam server sits between the victim and Epic and passes everything through in real time. This is called an adversary-in-the-middle relay. The victim does every step a real sign-in needs: password, captcha, code. The scam server forwards each one to Epic and shows the victim whatever Epic asks for next.</p></div>
+<figure class="plate"><div class="scroll"><svg viewBox="0 0 1000 862" role="img" aria-label="Sequence of the takeover: every request from the browser went only to the scam server; Epic emails arrived between our requests and the scam server's replies; the scam server to Epic hops are inferred." class="diagram seq">
+<rect x="0" y="88" width="1000" height="140" class="band0"/>
+<text x="8" y="103" text-anchor="start" font-size="10.5" font-weight="600" class="phase">SIGN-IN</text>
+<rect x="0" y="236" width="1000" height="140" class="band1"/>
+<text x="8" y="251" text-anchor="start" font-size="10.5" font-weight="600" class="phase">FIRST CODE</text>
+<rect x="0" y="384" width="1000" height="110" class="band0"/>
+<text x="8" y="399" text-anchor="start" font-size="10.5" font-weight="600" class="phase">LOGGED IN</text>
+<rect x="0" y="502" width="1000" height="140" class="band1"/>
+<text x="8" y="517" text-anchor="start" font-size="10.5" font-weight="600" class="phase">EMAIL CHANGE</text>
+<rect x="0" y="650" width="1000" height="140" class="band0"/>
+<text x="8" y="665" text-anchor="start" font-size="10.5" font-weight="600" class="phase">TAKEOVER</text>
+<rect x="68" y="14" width="164" height="50" rx="6" class="box"/>
+<text x="150" y="35" text-anchor="middle" font-size="13" font-weight="600" class="">Victim&#x27;s browser</text>
+<text x="150" y="53" text-anchor="middle" font-size="11" class="mono muted">our isolated lab</text>
+<line x1="150" y1="64" x2="150" y2="814" class="life"/>
+<rect x="328" y="14" width="164" height="50" rx="6" class="box"/>
+<text x="410" y="35" text-anchor="middle" font-size="13" font-weight="600" class="">Scam server</text>
+<text x="410" y="53" text-anchor="middle" font-size="11" class="mono muted">oglocker[.]shop</text>
+<line x1="410" y1="64" x2="410" y2="814" class="life"/>
+<rect x="578" y="14" width="164" height="50" rx="6" class="box"/>
+<text x="660" y="35" text-anchor="middle" font-size="13" font-weight="600" class="">Epic Games</text>
+<text x="660" y="53" text-anchor="middle" font-size="11" class="mono muted">real servers</text>
+<line x1="660" y1="64" x2="660" y2="814" class="life"/>
+<rect x="798" y="14" width="164" height="50" rx="6" class="box"/>
+<text x="880" y="35" text-anchor="middle" font-size="13" font-weight="600" class="">Victim&#x27;s inbox</text>
+<text x="880" y="53" text-anchor="middle" font-size="11" class="mono muted">disposable mailbox</text>
+<line x1="880" y1="64" x2="880" y2="814" class="life"/>
+<line x1="154" y1="116" x2="397" y2="116" class="ln stolen" stroke-width="1.6"/><polygon points="406,116 397,111.5 397,120.5" class="ah stolen"/>
+<text x="280.0" y="109" text-anchor="middle" font-size="12" class="lbl stolent">email, on Continue</text>
+<text x="136" y="120" text-anchor="end" font-size="11" class="mono muted">23:17:36</text>
+<line x1="154" y1="146" x2="397" y2="146" class="ln stolen" stroke-width="1.6"/><polygon points="406,146 397,141.5 397,150.5" class="ah stolen"/>
+<text x="280.0" y="139" text-anchor="middle" font-size="12" class="lbl stolent">email + password + fingerprint</text>
+<text x="136" y="150" text-anchor="end" font-size="11" class="mono muted">23:17:56</text>
+<line x1="414" y1="176" x2="647" y2="176" class="ln inf" stroke-width="1.6" stroke-dasharray="5 4"/><polygon points="656,176 647,171.5 647,180.5" class="ah inf"/>
+<text x="535.0" y="169" text-anchor="middle" font-size="12" class="lbl muted">try sign-in</text>
+<line x1="406" y1="206" x2="163" y2="206" class="ln server" stroke-width="1.6"/><polygon points="154,206 163,201.5 163,210.5" class="ah server"/>
+<text x="280.0" y="199" text-anchor="middle" font-size="12" class="lbl servert">next = login: solve a captcha</text>
+<text x="136" y="210" text-anchor="end" font-size="11" class="mono muted">23:17:58</text>
+<line x1="154" y1="264" x2="397" y2="264" class="ln stolen" stroke-width="1.6"/><polygon points="406,264 397,259.5 397,268.5" class="ah stolen"/>
+<text x="280.0" y="257" text-anchor="middle" font-size="12" class="lbl stolent">captcha token</text>
+<text x="136" y="268" text-anchor="end" font-size="11" class="mono muted">23:18:21</text>
+<line x1="414" y1="294" x2="647" y2="294" class="ln inf" stroke-width="1.6" stroke-dasharray="5 4"/><polygon points="656,294 647,289.5 647,298.5" class="ah inf"/>
+<text x="535.0" y="287" text-anchor="middle" font-size="12" class="lbl muted">sign-in + captcha</text>
+<line x1="664" y1="324" x2="867" y2="324" class="ln epic" stroke-width="1.6"/><polygon points="876,324 867,319.5 867,328.5" class="ah epic"/>
+<text x="770.0" y="317" text-anchor="middle" font-size="12" class="lbl epict">two-factor code email</text>
+<text x="894" y="328" text-anchor="start" font-size="11" class="mono epict">23:18:22.6</text>
+<line x1="406" y1="354" x2="163" y2="354" class="ln server" stroke-width="1.6"/><polygon points="154,354 163,349.5 163,358.5" class="ah server"/>
+<text x="280.0" y="347" text-anchor="middle" font-size="12" class="lbl servert">next = 2fa: enter the code</text>
+<text x="136" y="358" text-anchor="end" font-size="11" class="mono muted">23:18:22.9</text>
+<line x1="154" y1="412" x2="397" y2="412" class="ln stolen" stroke-width="1.6"/><polygon points="406,412 397,407.5 397,416.5" class="ah stolen"/>
+<text x="280.0" y="405" text-anchor="middle" font-size="12" class="lbl stolent">2FA code (+ captcha)</text>
+<text x="136" y="416" text-anchor="end" font-size="11" class="mono muted">23:20:43</text>
+<line x1="414" y1="442" x2="647" y2="442" class="ln inf" stroke-width="1.6" stroke-dasharray="5 4"/><polygon points="656,442 647,437.5 647,446.5" class="ah inf"/>
+<text x="535.0" y="435" text-anchor="middle" font-size="12" class="lbl muted">submit the code</text>
+<line x1="406" y1="472" x2="163" y2="472" class="ln server" stroke-width="1.6"/><polygon points="154,472 163,467.5 163,476.5" class="ah server"/>
+<text x="280.0" y="465" text-anchor="middle" font-size="12" class="lbl servert">next = logged</text>
+<text x="136" y="476" text-anchor="end" font-size="11" class="mono muted">23:20:55</text>
+<line x1="154" y1="530" x2="397" y2="530" class="ln stolen" stroke-width="1.6"/><polygon points="406,530 397,525.5 397,534.5" class="ah stolen"/>
+<text x="280.0" y="523" text-anchor="middle" font-size="12" class="lbl stolent">captcha token</text>
+<text x="136" y="534" text-anchor="end" font-size="11" class="mono muted">23:21:51</text>
+<line x1="414" y1="560" x2="647" y2="560" class="ln inf" stroke-width="1.6" stroke-dasharray="5 4"/><polygon points="656,560 647,555.5 647,564.5" class="ah inf"/>
+<text x="535.0" y="553" text-anchor="middle" font-size="12" class="lbl muted">request email change</text>
+<line x1="664" y1="590" x2="867" y2="590" class="ln epic" stroke-width="1.6"/><polygon points="876,590 867,585.5 867,594.5" class="ah epic"/>
+<text x="770.0" y="583" text-anchor="middle" font-size="12" class="lbl epict">Email Change Request code</text>
+<text x="894" y="594" text-anchor="start" font-size="11" class="mono epict">23:21:53.4</text>
+<line x1="406" y1="620" x2="163" y2="620" class="ln server" stroke-width="1.6"/><polygon points="154,620 163,615.5 163,624.5" class="ah server"/>
+<text x="280.0" y="613" text-anchor="middle" font-size="12" class="lbl servert">next = otp_rqdata: enter new code</text>
+<text x="136" y="624" text-anchor="end" font-size="11" class="mono muted">23:21:53.7</text>
+<line x1="154" y1="678" x2="397" y2="678" class="ln stolen" stroke-width="1.6"/><polygon points="406,678 397,673.5 397,682.5" class="ah stolen"/>
+<text x="280.0" y="671" text-anchor="middle" font-size="12" class="lbl stolent">email-change code (+ captcha)</text>
+<text x="136" y="682" text-anchor="end" font-size="11" class="mono muted">23:23:28</text>
+<line x1="414" y1="708" x2="647" y2="708" class="ln inf" stroke-width="1.6" stroke-dasharray="5 4"/><polygon points="656,708 647,703.5 647,712.5" class="ah inf"/>
+<text x="535.0" y="701" text-anchor="middle" font-size="12" class="lbl muted">confirm new address</text>
+<line x1="664" y1="738" x2="867" y2="738" class="ln epic" stroke-width="1.6"/><polygon points="876,738 867,733.5 867,742.5" class="ah epic"/>
+<text x="770.0" y="731" text-anchor="middle" font-size="12" class="lbl epict">Email Address Changed</text>
+<text x="894" y="742" text-anchor="start" font-size="11" class="mono epict">23:23:44.8</text>
+<line x1="406" y1="768" x2="163" y2="768" class="ln server" stroke-width="1.6"/><polygon points="154,768 163,763.5 163,772.5" class="ah server"/>
+<text x="280.0" y="761" text-anchor="middle" font-size="12" class="lbl servert">next = ok: &quot;Reward Sent&quot;</text>
+<text x="136" y="772" text-anchor="end" font-size="11" class="mono muted">23:24:03</text>
+<line x1="20" y1="840" x2="45" y2="840" class="ln stolen" stroke-width="1.6"/><polygon points="54,840 45,835.5 45,844.5" class="ah stolen"/>
+<text x="62" y="844" text-anchor="start" font-size="11.5" class="muted">your data, recorded</text>
+<line x1="265" y1="840" x2="290" y2="840" class="ln server" stroke-width="1.6"/><polygon points="299,840 290,835.5 290,844.5" class="ah server"/>
+<text x="307" y="844" text-anchor="start" font-size="11.5" class="muted">scam server reply, recorded</text>
+<line x1="510" y1="840" x2="535" y2="840" class="ln epic" stroke-width="1.6"/><polygon points="544,840 535,835.5 535,844.5" class="ah epic"/>
+<text x="552" y="844" text-anchor="start" font-size="11.5" class="muted">Epic email, seen in inbox</text>
+<line x1="755" y1="840" x2="780" y2="840" class="ln inf" stroke-width="1.6" stroke-dasharray="5 4"/><polygon points="789,840 780,835.5 780,844.5" class="ah inf"/>
+<text x="797" y="844" text-anchor="start" font-size="11.5" class="muted">scam server to Epic, inferred</text>
+</svg></div>
+<figcaption><b>Diagram B</b> The clean run, visit 4. Everything we typed went to the scam server. The browser also contacted hCaptcha (not drawn), but never Epic's sign-in servers. Epic's emails landed between our requests and the scam server's replies. The grey dashed hops between the scam server and Epic were not recorded; they are the simplest explanation for those emails.</figcaption></figure>
+<figure class="plate"><div class="scroll"><svg viewBox="0 0 1000 340" role="img" aria-label="In all five code emails, Epic created the email 1.1 to 1.5 seconds after our request and 0.2 to 0.5 seconds before the scam server replied." class="diagram timing">
+<line x1="260.0" y1="38" x2="260.0" y2="282" class="grid"/>
+<text x="260.0" y="32" text-anchor="middle" font-size="11" class="mono muted">0.0 s</text>
+<line x1="435.0" y1="38" x2="435.0" y2="282" class="grid"/>
+<text x="435.0" y="32" text-anchor="middle" font-size="11" class="mono muted">0.5 s</text>
+<line x1="610.0" y1="38" x2="610.0" y2="282" class="grid"/>
+<text x="610.0" y="32" text-anchor="middle" font-size="11" class="mono muted">1.0 s</text>
+<line x1="785.0" y1="38" x2="785.0" y2="282" class="grid"/>
+<text x="785.0" y="32" text-anchor="middle" font-size="11" class="mono muted">1.5 s</text>
+<line x1="960.0" y1="38" x2="960.0" y2="282" class="grid"/>
+<text x="960.0" y="32" text-anchor="middle" font-size="11" class="mono muted">2.0 s</text>
+<text x="12" y="64" text-anchor="start" font-size="12.5" class="">Visit 2 · first 2FA code</text>
+<line x1="260.0" y1="60" x2="833.3" y2="60" class="track"/>
+<circle cx="260.0" cy="60" r="5" class="m-req"/>
+<polygon points="661.45,53 668.45,60 661.45,67 654.45,60" class="m-epic"/>
+<text x="661.45" y="48" text-anchor="middle" font-size="11" class="mono epict">+1.15 s</text>
+<circle cx="833.3" cy="60" r="6" class="m-srv"/>
+<text x="833.3" y="82" text-anchor="middle" font-size="11" class="mono servert">+1.64 s</text>
+<text x="12" y="114" text-anchor="start" font-size="12.5" class="">Visit 3 · 2FA code</text>
+<line x1="260.0" y1="110" x2="891.05" y2="110" class="track"/>
+<circle cx="260.0" cy="110" r="5" class="m-req"/>
+<polygon points="768.55,103 775.55,110 768.55,117 761.55,110" class="m-epic"/>
+<text x="768.55" y="98" text-anchor="middle" font-size="11" class="mono epict">+1.45 s</text>
+<circle cx="891.05" cy="110" r="6" class="m-srv"/>
+<text x="891.05" y="132" text-anchor="middle" font-size="11" class="mono servert">+1.80 s</text>
+<text x="12" y="164" text-anchor="start" font-size="12.5" class="">Visit 3 · email-change code</text>
+<line x1="260.0" y1="160" x2="772.75" y2="160" class="track"/>
+<circle cx="260.0" cy="160" r="5" class="m-req"/>
+<polygon points="710.8,153 717.8,160 710.8,167 703.8,160" class="m-epic"/>
+<text x="710.8" y="148" text-anchor="middle" font-size="11" class="mono epict">+1.29 s</text>
+<circle cx="772.75" cy="160" r="6" class="m-srv"/>
+<text x="772.75" y="182" text-anchor="middle" font-size="11" class="mono servert">+1.47 s</text>
+<text x="12" y="214" text-anchor="start" font-size="12.5" class="">Visit 4 · 2FA code</text>
+<line x1="260.0" y1="210" x2="767.5" y2="210" class="track"/>
+<circle cx="260.0" cy="210" r="5" class="m-req"/>
+<polygon points="654.1,203 661.1,210 654.1,217 647.1,210" class="m-epic"/>
+<text x="654.1" y="198" text-anchor="middle" font-size="11" class="mono epict">+1.13 s</text>
+<circle cx="767.5" cy="210" r="6" class="m-srv"/>
+<text x="767.5" y="232" text-anchor="middle" font-size="11" class="mono servert">+1.45 s</text>
+<text x="12" y="264" text-anchor="start" font-size="12.5" class="">Visit 4 · email-change code</text>
+<line x1="260.0" y1="260" x2="878.1" y2="260" class="track"/>
+<circle cx="260.0" cy="260" r="5" class="m-req"/>
+<polygon points="778.7,253 785.7,260 778.7,267 771.7,260" class="m-epic"/>
+<text x="778.7" y="248" text-anchor="middle" font-size="11" class="mono epict">+1.48 s</text>
+<circle cx="878.1" cy="260" r="6" class="m-srv"/>
+<text x="878.1" y="282" text-anchor="middle" font-size="11" class="mono servert">+1.77 s</text>
+<circle cx="260" cy="320" r="5" class="m-req"/><text x="272" y="324" text-anchor="start" font-size="11.5" class="muted">our request sent</text>
+<polygon points="450,313 457,320 450,327 443,320" class="m-epic"/><text x="464" y="324" text-anchor="start" font-size="11.5" class="muted">Epic creates the email</text>
+<circle cx="660" cy="320" r="6" class="m-srv"/><text x="672" y="324" text-anchor="start" font-size="11.5" class="muted">scam server answers our page</text>
+</svg></div>
+<figcaption><b>Diagram C</b> Five code emails, drawn to scale. Zero is the moment our page sent a step. In every case Epic created the email 1.1 to 1.5 s later, and the scam server replied 0.2 to 0.5 s after that, as if it had been waiting for Epic. Email times come from the timestamp inside each Epic message ID.</figcaption></figure>
+<div class="col flow-text" style="margin-top:1.4rem">
+<p><b>What the attacker gets.</b> A working Epic account whose recovery email they control. What they do next, such as selling the account or using stored items and payment methods, was not observed, because the test account had none.</p></div>
+</section>
+<section id="evidence"><h2><span class="n">8</span>Observed and inferred</h2>
+<div class="cols">
+<div class="card obs"><h3>Observed</h3><ul>
+<li>The email is sent to the scam server on Continue, before the password step.</li>
+<li>The email, password, both codes, captcha tokens and a 52-field fingerprint were all sent to oglocker[.]shop/login. Nothing from our browser went to Epic's sign-in servers.</li>
+<li>The scam server's replies moved the page between stages with a <code>next</code> field.</li>
+<li>Epic sent real emails to the test inbox: sign-in codes, an "Email Change Request" code, and "Email Address Changed" to g***9@outlook[.]com.</li>
+<li>Each of five code emails was created 1.1 to 1.5 s after our request and 0.2 to 0.5 s before the scam server's reply.</li>
+<li>Epic's notice named 94.192.x.x, near Ashburn, as the source of the change. Our VPN exit was in Miami.</li>
+<li>The made-up code 000000 was rejected as "invalid or expired".</li>
+<li>The page used Epic's captcha with host www.epicgames[.]com, and later relayed captcha calls through its own server.</li>
+<li>HTTP/3 over QUIC with TLS 1.3. No WebSockets.</li></ul></div>
+<div class="card inf"><h3>Inferred</h3><ul>
+<li>The scam server signs in to Epic with the victim's details while the victim waits.</li>
+<li>The captcha challenges come from Epic and the victim solves them for the attacker.</li>
+<li>The sign-ins to Epic leave through a home-internet address, a residential proxy, so they look ordinary.</li>
+<li>"Invalid code" and "Captcha verification failed" are Epic's answers passed back to the page.</li>
+<li>Some victims arrive from Facebook or Instagram ads: the kit records <code>fbclid</code> and fires a Meta lead event on success.</li>
+<li>The kit's developers work in Russian, based on its console messages.</li>
+<li>Not determined: who runs the kit and where its servers physically are.</li></ul></div>
+</div></section>
+<section id="spot"><h2><span class="n">9</span>How to spot it</h2>
+<ol class="tips">
+<li><b>Check the address bar.</b> Epic's sign-in lives only on epicgames[.]com. oglocker[.]shop and look-alikes such as fn-locker[.]info are not Epic, however real the page looks.</li>
+<li><b>Free OG skins are bait.</b> Any site that hands out rare skins after you sign in with Epic is a scam. Epic gives items inside the game or the launcher.</li>
+<li><b>A puzzle before the page loads</b>, such as the SilkGuard drag-the-shape puzzle or a tab titled "Loading", is a warning sign.</li>
+<li><b>Captcha after captcha after your password</b> means someone else is signing in with it.</li>
+<li><b>Codes you did not ask for on epicgames[.]com mean stop.</b> If Epic emails a sign-in code or an "Email Change Request" while you are on another site, close it. Never type that code anywhere else.</li>
+<li><b>Two-factor codes do not save you here.</b> The page passes your code to Epic within seconds. What protects you is typing codes only into epicgames[.]com.</li>
+<li><b>"Reward Sent, up to 24 hours" is a stall.</b> If you saw it, contact Epic Player Support now, and change the password anywhere else you used it.</li>
+</ol>
+<div class="col flow-text" style="margin-top:1.6rem"><h3>For defenders: indicators</h3></div>
+<div class="tbl"><table><thead><tr><th>Type</th><th>Value</th><th>Note</th></tr></thead><tbody>
+<tr><td>Domain</td><td class="p">oglocker[.]shop, www.oglocker[.]shop</td><td>Live on 24 Dec 2026</td></tr>
+<tr><td>IP</td><td class="p">103.192.229[.]3</td><td>AS153622 Madina IT; at least 41 more look-alike domains</td></tr>
+<tr><td>Certificate</td><td class="p">CN oglocker[.]shop, issuer YE2, valid from 2026-12-08</td><td>90-day certificate</td></tr>
+<tr><td>Page</td><td class="p">title "Loading", SILKGUARD, "Guide the shape home"</td><td>The gate</td></tr>
+<tr><td>Paths</td><td class="p">/.rt/captcha/verify · /.rt/r · /.rt/e · /___init · /___trap · /id/preinit · /login · /id/hc-diag · /id/hcaptcha/{id}/checkcaptcha</td><td>Same paths across visits</td></tr>
+<tr><td>Cookies</td><td class="p">sil_ses · sil_gate · sil_bm · __sg_pcid · __sg_journey · _ui_ctx</td><td>Names only</td></tr>
+<tr><td>Scripts (SHA-256)</td><td class="h">b4k2m7.js eed84ae7b36cfffc7a9431d4f1a7d91da4c01bd0c766460584737f4137aa3ef5<br>sg-replay.js 84fcdc5829238803dc6f51e7a38d01015436a71857014181913526e187aa7373<br>p.js 04c8f3ade251aaf5f296f387b516a39ca60ee1910db78af442c919a0ee430c27<br>captcha-handler.js 0d7e39996ef0fc26464e1d6cd331ddf32aeb17cf854faead8ef76238796a4958<br>tlsh.bundle.js 6e13c48271a82262e272f8beed9bbd2c4d649dd7e79319bbd74929aacf3bb147<br>w5n2p8.js b8021f77d8bdffbc5976dcf9350938235d64aaf6094f30ceed08f3431396d5d0</td><td>Unchanged between visits 1 and 4</td></tr>
+<tr><td>Captcha site keys used</td><td class="p">91e4137f-95af-4bc9-97af-cdcedce21c8c (sign-in) · 4d1171af-fbf8-4303-8755-04a743c62f16 (account)</td><td>Appear to be Epic's own keys, abused (inferred)</td></tr>
+<tr><td>Takeover source</td><td class="p">94.192.x.x (AS6079); new email g***9@outlook[.]com</td><td>From Epic's notice; email masked by Epic, IP partly hidden here</td></tr>
+<tr><td>Related (public scans)</td><td class="p">fn-winterfest[.]ac moved to 185.53.179[.]136 on 24 Dec; earlier fn-* domains on 85.193.69[.]45, 193.32.204[.]62, 193.187.110[.]18</td><td>From urlscan, not observed by us</td></tr>
+</tbody></table></div></section>
+<section id="limits"><h2><span class="n">10</span>Limits</h2>
+<div class="col flow-text"><ul>
+<li>A browser recording sees only our side. Traffic between the scam server and Epic was never captured. The relay is inferred from Epic's emails, their timing, Epic's record of the source address, and the server's replies.</li>
+<li>Email times come from the timestamp in each Epic message ID, which marks when Epic's mail system created the message. Our VM clock was synchronised. Request times are when the browser sent each request, roughly 80 ms before it arrived.</li>
+<li>The 1.1 to 1.5 s figure is the time from sending a step to Epic creating the next code email. It is not how long a code takes to be accepted. After a code and captcha were sent, the scam server took about 12.6 s to confirm the login (Fig 11w) and 8.9 s to confirm the email change (Fig 16w).</li>
+<li>The recorder does not print which request a reply belongs to. In the annotated terminal figures, replies were matched to requests by their times.</li>
+<li>The VPN exit in Miami shapes the layer 3 and 4 numbers, such as hop count and connection time. A real victim would see different values.</li>
+<li>Visit 1 ran without a graphics card and crashed at the password step. Later visits used software graphics, so the fingerprint showed a software renderer, which the kit accepted.</li>
+<li>The browser profile was reused from visit 2 on, so the puzzle was not shown again and the gate cookies carried over.</li>
+<li>Email, password and codes were typed by automation, while a person solved the captchas. The behaviour data the kit collected reflects that mix.</li>
+<li>One domain on one evening. The kit and its infrastructure can change at any time.</li>
+<li>The test account held no items, payment methods or friends, so what attackers do after a takeover was not observed.</li>
+<li>Screenshots were captured automatically every one to ten seconds, so very brief screens may be missing. The empty inbox before the test and the first code email from visit 2 were not captured as files. That email's time comes from its message ID alone.</li>
+<li>The other explanation, pasting a code from the real Epic site, was not tested on its own. Nothing in the kit pointed to it.</li>
+</ul></div></section>
+<section id="files"><h2><span class="n">11</span>Evidence files</h2>
+<div class="col flow-text"><p>Each visit folder holds the DevTools network log (<code>cdp.jsonl</code>), saved page and script bodies, the tunnel packet capture (<code>tun0.pcap</code>), TLS session keys and a <code>SHA256SUMS</code> manifest. All four manifests verified after the last visit. The TLS key files can decrypt the test traffic, including the throwaway password, so they stay private.</p></div>
+<div class="tbl"><table><thead><tr><th>Bundle</th><th>SHA-256</th></tr></thead><tbody><tr><td>Visit 1, 22:31:42 to 22:45:26 UTC<br><span class="mono">249 files, 24 MB</span></td><td class="h"><b>manifest</b> a78a9e8ecfb68a6791c34d513cb9160f71f79efb883977537f2e722453bf24a4<br><b>network log</b> a8a3c501023396135d9dbd4add748bd8c6de538d3f8aadbde14b081584eb596f<br><b>packets</b> 9637a5838b66ab6d0b725a928be5341642fdff0462af95f8a268ba534d9f0d99</td></tr><tr><td>Visit 2, 22:45:26 to 23:00:44 UTC<br><span class="mono">275 files, 37 MB</span></td><td class="h"><b>manifest</b> 92a6155c1a9d7a38fb0cd76159b03773d2c730d08637b7a86c796a2aa49ed35c<br><b>network log</b> 9ebbd80ad32932b2e3bc533d1df48ad1055738db1a4b3afb9bfc3798a3dcd197<br><b>packets</b> fb68bc457fe1044678a5d1644199934e06635260f96ef6f71fa0cf92f0372bd6</td></tr><tr><td>Visit 3, 23:02:13 to 23:12:03 UTC<br><span class="mono">256 files, 36 MB</span></td><td class="h"><b>manifest</b> 7e207c5e77224698a7b26787c802377aefcebacfbed14b4950fd06ea262d6d6c<br><b>network log</b> ecd7f8732bac19cf4f89333e535c2956193a65e7b0622fbaf09da5f08696c114<br><b>packets</b> d9ead22db27efae7b110974621273d47baa935165ad4faf8349047fb19a966a3</td></tr><tr><td>Visit 4, 23:16:58 to 23:26:15 UTC<br><span class="mono">246 files, 23 MB</span></td><td class="h"><b>manifest</b> 1eee4ab837948c34b5ad184fe0292c410e3b2283d930e4308fcbbb047d660e14<br><b>network log</b> d7058f312b86c491578d92fb2e467b0b191ceb5599a73e59bd90f3a16b3bbb7d<br><b>packets</b> c5c3fdfd340a82099cbaad2857219340964984eea7ed32db03729582bfdaeda6</td></tr>
+<tr><td>Screenshots, 521 PNG</td><td>Taken from the Proxmox host; <code>SHA256SUMS</code> kept in the same folder</td></tr>
+<tr><td>Report images, 29 WebP</td><td>Cropped and masked copies published with this page</td></tr>
+<tr><td>Inbox and account screenshots</td><td>Originals not published; masked copies here</td></tr>
+</tbody></table></div>
+
+</section><footer><p>Merrick Hersom · December 2026 · TLP:CLEAR</p><p>Domains and addresses are written with [.] so they cannot be clicked. The test email, codes, account ID, names, VPN address and part of one home-internet IP are masked or left out. Lab work and write-up done with AI assistance. Not affiliated with Epic Games or Fortnite.</p></footer>
+</main>
+<dialog class="lb" id="lb" aria-label="Enlarged figure"><div class="lb-in"><img alt=""><div class="lb-bar"><p></p><button type="button" class="lb-close">Close</button></div></div></dialog>
+<script>
+(function(){var lb=document.getElementById('lb');if(!lb)return;var im=lb.querySelector('img'),cap=lb.querySelector('p');
+function open(b){im.src=b.getAttribute('data-zoom');var i=b.querySelector('img');im.alt=i?i.alt:'';cap.textContent=b.getAttribute('data-cap')||'';if(lb.showModal){try{lb.showModal();return}catch(e){}}lb.setAttribute('open','')}
+function close(){if(lb.close)lb.close();else lb.removeAttribute('open')}
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-zoom]');if(b){open(b);return}if(e.target===lb||(e.target.closest&&e.target.closest('.lb-close')))close()});
+document.addEventListener('keydown',function(e){if(e.key==='Escape'&&lb.hasAttribute('open'))close()});})();
+</script></div>
+</body></html>
